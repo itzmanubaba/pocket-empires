@@ -1,32 +1,19 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import {
   askHybridScoutAdvisor,
   composeBattleEpigraph,
-  craftSkirmishFromPrompt,
-  detectHybridAICapability,
   getInstantAdvisorWhisper,
   type AdvisorWhisper,
 } from '../ai/hybridAdvisor.js';
 import {
-  createEmptyCareerProfile,
-  getCareerRankInfo,
-  recordCareerMatch,
-  sanitizeCareerProfile,
-  type CareerProfile,
-} from '../engine/career.js';
-import {
-  evaluateDailyBounties,
-  generateDailyBounties,
-} from '../engine/dailyBounties.js';
-import {
-  decodeSkirmishCode,
-  encodeSkirmishCode,
-  generateDailySpec,
-} from '../engine/dailyGenerator.js';
-import {
-  buildLiveDailyStandings,
-  computeRivalChallenge,
-} from '../engine/leaderboardModel.js';
+  TOTAL_CAMPAIGN_LEVELS,
+  clampCampaignLevel,
+  createEmptyCampaignProgress,
+  getCampaignLevelSpec,
+  recordCampaignResult,
+  sanitizeCampaignProgress,
+  type CampaignProgress,
+} from '../engine/campaign.js';
 import {
   cmdAdvanceAge,
   cmdAttackEnemyKeep,
@@ -38,25 +25,16 @@ import {
   cmdSetRallyPoint,
   cmdTrainUnit,
   cmdTriggerTaunt,
-  computeRaidDestruction,
   computeScoreSummary,
   countTamedHorses,
-  createBaseBuilderState,
   createInitialState,
-  createPlayerRaidState,
-  exportBaseBlueprint,
-  formatChronicleComment,
   getTeamPop,
   stepGame,
 } from '../engine/sim.js';
 import IsoCanvas from '../rendering/IsoCanvas.js';
-import type { ClientMessage, HallOfFameEntry } from '../shared/messages.js';
 import type {
   BuildingKind,
-  DifficultyId,
   GameState,
-  PlayerBaseBlueprint,
-  Resources,
   SkirmishSpec,
   TauntId,
   UnitKind,
@@ -67,7 +45,7 @@ import EmpireHud, {
   type SelectedBuildingInspector,
   type SelectedUnitGroupInspector,
 } from '../ui/EmpireHud.js';
-import SettingsModal, { type SettingsTabId } from '../ui/SettingsModal.js';
+import SettingsModal from '../ui/SettingsModal.js';
 import {
   flushStateSounds,
   playTauntSound,
@@ -76,10 +54,7 @@ import {
   stepAmbienceAudio,
   unlockAudio,
 } from '../ui/sound.js';
-import WarRoomScreen, {
-  type CommunityWarStats,
-  type LeaderboardRow,
-} from '../ui/WarRoomScreen.js';
+import WarRoomScreen from '../ui/WarRoomScreen.js';
 import {
   useFixedSimulationLoop,
   useMountTask,
@@ -87,86 +62,7 @@ import {
 } from './hooks.js';
 import { journeys } from './telemetry.js';
 
-const READY: ClientMessage = { type: 'READY', app: 'momentum', version: 1 };
 const isLocalHost = ['localhost', '127.0.0.1'].includes(window.location.hostname);
-
-async function fetchApiJson<T>(url: string, init?: RequestInit): Promise<T | null> {
-  if (!window.location.protocol.startsWith('http')) return null;
-  try {
-    const res = await fetch(url, init);
-    if (!res.ok) return null;
-    const ct = res.headers.get('content-type') ?? '';
-    if (!ct.includes('application/json')) return null;
-    return (await res.json()) as T;
-  } catch {
-    return null;
-  }
-}
-
-const LOCAL_FALLBACK_BASES: PlayerBaseBlueprint[] = [
-  {
-    owner: 'TheViper_AoE',
-    empireName: 'Twin-Pond Bastion',
-    civ: 'franks',
-    biome: 'sherwood',
-    buildings: [
-      { kind: 'town_center', tileX: 9, tileY: 12 },
-      { kind: 'homestead', tileX: 8, tileY: 13 },
-      { kind: 'farm', tileX: 11, tileY: 12 },
-      { kind: 'farm', tileX: 11, tileY: 13 },
-      { kind: 'stable', tileX: 8, tileY: 11 },
-      { kind: 'watchtower', tileX: 8, tileY: 10 },
-      { kind: 'watchtower', tileX: 11, tileY: 10 },
-      { kind: 'stone_wall', tileX: 9, tileY: 10 },
-      { kind: 'stone_wall', tileX: 10, tileY: 10 },
-    ],
-    garrison: ['knight', 'knight', 'pikeman', 'archer'],
-    defenseWins: 7,
-    raidsPlayed: 11,
-    trophies: 1180,
-    updatedAt: '2026-11-21T00:00:00Z',
-  },
-  {
-    owner: 'LordDaut',
-    empireName: "Daut's Keep",
-    civ: 'britons',
-    biome: 'highlands',
-    buildings: [
-      { kind: 'town_center', tileX: 9, tileY: 12 },
-      { kind: 'homestead', tileX: 11, tileY: 12 },
-      { kind: 'farm', tileX: 8, tileY: 13 },
-      { kind: 'barracks', tileX: 8, tileY: 11 },
-      { kind: 'archery_range', tileX: 11, tileY: 11 },
-      { kind: 'watchtower', tileX: 9, tileY: 10 },
-      { kind: 'stone_wall', tileX: 8, tileY: 10 },
-      { kind: 'stone_wall', tileX: 10, tileY: 10 },
-    ],
-    garrison: ['archer', 'archer', 'archer', 'militia', 'pikeman'],
-    defenseWins: 5,
-    raidsPlayed: 9,
-    trophies: 1095,
-    updatedAt: '2026-11-21T00:00:00Z',
-  },
-  {
-    owner: 'SpiritOfTheLaw',
-    empireName: 'Monastery Sanctum',
-    civ: 'byzantines',
-    biome: 'gold_rush',
-    buildings: [
-      { kind: 'town_center', tileX: 9, tileY: 12 },
-      { kind: 'farm', tileX: 11, tileY: 12 },
-      { kind: 'monastery', tileX: 8, tileY: 11 },
-      { kind: 'watchtower', tileX: 10, tileY: 10 },
-      { kind: 'stone_wall', tileX: 8, tileY: 10 },
-      { kind: 'stone_wall', tileX: 9, tileY: 10 },
-    ],
-    garrison: ['monk', 'monk', 'knight', 'pikeman'],
-    defenseWins: 4,
-    raidsPlayed: 7,
-    trophies: 1040,
-    updatedAt: '2026-11-21T00:00:00Z',
-  },
-];
 
 function loadLocal<T>(key: string, fallback: T): T {
   try {
@@ -183,6 +79,12 @@ function saveLocal(key: string, value: unknown): void {
   } catch {
     return;
   }
+}
+
+function createAmbientPreviewState(level: number): GameState {
+  const preview = createInitialState(getCampaignLevelSpec(level));
+  preview.enemyWaveTimer = 999999;
+  return preview;
 }
 
 function makeSnapshot(
@@ -218,8 +120,7 @@ function makeSnapshot(
   }
 
   const relicsTotal = state.relics?.length ?? 0;
-  const relicsPlayer =
-    state.relics?.filter((r) => r.owner === 'player').length ?? 0;
+  const relicsPlayer = state.relics?.filter((r) => r.owner === 'player').length ?? 0;
   const townBellSec = state.townBellSec ?? 0;
 
   let selectedBuilding: SelectedBuildingInspector | null = null;
@@ -288,70 +189,44 @@ function makeSnapshot(
     unitQueues,
     playerAge: state.ages?.player ?? 1,
     tamedHorses: countTamedHorses(state, 'player'),
-    raidDestructionPct: computeRaidDestruction(state).destructionPct,
     relicsPlayer,
     relicsTotal,
     townBellActive: townBellSec > 0,
     townBellSec,
-    ghostBreach: state.ghostBreach ?? null,
+    surgeActive: Boolean(state.surgeActive),
     selectedBuilding,
     selectedUnitGroups,
   };
 }
 
 export default function App() {
-  const dailySpec = useMemo(() => generateDailySpec(), []);
-  const [activeSpec, setActiveSpec] = useState<SkirmishSpec>(() => {
-    const params = new URLSearchParams(window.location.search);
-    const code = params.get('code');
-    return (code && decodeSkirmishCode(code)) || dailySpec;
-  });
-
-  const [myBase, setMyBase] = useState<PlayerBaseBlueprint | null>(() =>
-    loadLocal<PlayerBaseBlueprint | null>('empire:myBase', null),
+  const [campaignProgress, setCampaignProgress] = useState<CampaignProgress>(() =>
+    sanitizeCampaignProgress(loadLocal('empire:campaign:v1', createEmptyCampaignProgress())),
   );
-  const [playerBases, setPlayerBases] = useState<PlayerBaseBlueprint[]>(() => {
-    const saved = loadLocal<PlayerBaseBlueprint | null>('empire:myBase', null);
-    return saved ? [saved, ...LOCAL_FALLBACK_BASES] : LOCAL_FALLBACK_BASES;
-  });
+  const [selectedLevel, setSelectedLevel] = useState<number>(
+    () => campaignProgress.selectedLevel || campaignProgress.unlockedLevel,
+  );
+  const [activeSpec, setActiveSpec] = useState<SkirmishSpec>(() =>
+    getCampaignLevelSpec(selectedLevel),
+  );
 
   const [screen, setScreen] = useState<'war_room' | 'game'>('war_room');
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTabId>('settings');
   const [showMinimap, setShowMinimap] = useState<boolean>(() =>
     loadLocal<boolean>('empire:pref:minimap', true),
   );
-  const [publishStatus, setPublishStatus] = useState<'idle' | 'publishing' | 'published' | 'saved'>('idle');
   const [demolishMode, setDemolishMode] = useState(false);
   const [rallyMode, setRallyMode] = useState(false);
   const [paused, setPaused] = useState(false);
-  const [difficulty, setDifficultyState] = useState<DifficultyId>(() => {
-    const saved = loadLocal<string>('empire:pref:difficulty', 'standard');
-    return saved === 'veteran' || saved === 'imperial' ? saved : 'standard';
-  });
-  const setDifficulty = useCallback((nextDiff: DifficultyId) => {
-    setDifficultyState(nextDiff);
-    saveLocal('empire:pref:difficulty', nextDiff);
-  }, []);
-  const [career, setCareer] = useState<CareerProfile>(() =>
-    sanitizeCareerProfile(loadLocal('empire:career:v1', createEmptyCareerProfile())),
-  );
-  const [lastXpGained, setLastXpGained] = useState(0);
-  const [lastPlunderGained, setLastPlunderGained] = useState<Resources>({
-    wood: 0,
-    food: 0,
-    gold: 0,
-  });
-  const [focusTarget, setFocusTarget] = useState<{ tileX: number; tileY: number; seq: number } | null>(
-    null,
-  );
-  const [empireName, setEmpireName] = useState<string>(
-    () => myBase?.empireName ?? 'Royal Homestead',
-  );
+  const [isNewBestCrowns, setIsNewBestCrowns] = useState(false);
+  const [isNewBestTime, setIsNewBestTime] = useState(false);
+  const [focusTarget, setFocusTarget] = useState<{
+    tileX: number;
+    tileY: number;
+    seq: number;
+  } | null>(null);
 
-  const stateRef = useRef<GameState>(
-    createBaseBuilderState(myBase, undefined, career.treasury),
-  );
+  const stateRef = useRef<GameState>(createAmbientPreviewState(selectedLevel));
   const accRef = useRef(0);
   const [snapshot, setSnapshot] = useState<HudSnapshot>(() => makeSnapshot(stateRef.current));
   const [selectedUnitIds, setSelectedUnitIds] = useState<number[]>([]);
@@ -377,83 +252,13 @@ export default function App() {
     loadLocal<boolean>('empire:pref:ambience', true),
   );
   const [whisper, setWhisper] = useState<AdvisorWhisper | null>(null);
-  const [aiModeLabel, setAiModeLabel] = useState('Royal War-Council Tactician');
-
-  const [streak, setStreak] = useState<number>(() => loadLocal('empire:streak', 0));
-  const [lastWinDate, setLastWinDate] = useState<string>(() => loadLocal('empire:lastWinDate', ''));
-  const [bestScore, setBestScore] = useState<number | null>(() =>
-    loadLocal<number | null>(`empire:best:${dailySpec.dateKey}`, null),
-  );
-  const [rank, setRank] = useState<number | null>(null);
-  const [flairText, setFlairText] = useState<string | null>(null);
-  const [leaderboard, setLeaderboard] = useState<LeaderboardRow[]>([]);
-  const [hallOfFame, setHallOfFame] = useState<HallOfFameEntry[]>([]);
-  const [community, setCommunity] = useState<CommunityWarStats>({
-    totalPlays: 0,
-    totalWins: 0,
-    totalWololos: 0,
-    topStrategy: 'Wololo Cult',
-    fastestCommander: null,
-  });
-
-  const dailyBounties = useMemo(() => generateDailyBounties(dailySpec), [dailySpec]);
-  const activeBounties = useMemo(() => generateDailyBounties(activeSpec), [activeSpec]);
-
-  const [epigraph, setEpigraph] = useState('Sound the horn and march across the ford!');
-  const [commentStatus, setCommentStatus] = useState<
-    'idle' | 'posting' | 'posted' | 'copied' | 'error'
-  >('idle');
+  const [epigraph, setEpigraph] = useState('Build your army fast and charge across the river!');
   const completionHandledRef = useRef<string>('');
   const matchIdRef = useRef(0);
-
-  const fetchWarRoomAndBases = useCallback(async () => {
-    const [dailyData, basesData] = await Promise.all([
-      fetchApiJson<{
-        leaderboard?: LeaderboardRow[];
-        hallOfFame?: HallOfFameEntry[];
-        community?: CommunityWarStats;
-        player?: { streak?: number; bestScore?: number | null; rank?: number | null };
-      }>(`/api/empire/daily?date=${encodeURIComponent(dailySpec.dateKey)}`),
-      fetchApiJson<{
-        bases?: PlayerBaseBlueprint[];
-        myBase?: PlayerBaseBlueprint | null;
-      }>('/api/empire/bases'),
-    ]);
-
-    if (dailyData) {
-      if (dailyData.leaderboard) setLeaderboard(dailyData.leaderboard);
-      if (dailyData.hallOfFame) setHallOfFame(dailyData.hallOfFame);
-      if (dailyData.community) setCommunity(dailyData.community);
-      if (dailyData.player) {
-        if (typeof dailyData.player.streak === 'number') setStreak(dailyData.player.streak);
-        if (typeof dailyData.player.bestScore === 'number') setBestScore(dailyData.player.bestScore);
-        setRank(dailyData.player.rank ?? null);
-      }
-    }
-    if (basesData) {
-      if (basesData.bases && basesData.bases.length > 0) {
-        setPlayerBases(basesData.bases);
-      }
-      if (basesData.myBase) {
-        setMyBase(basesData.myBase);
-        setEmpireName(basesData.myBase.empireName);
-        saveLocal('empire:myBase', basesData.myBase);
-      }
-    }
-  }, [dailySpec.dateKey]);
 
   useMountTask(() => {
     setAudioMuted(muted);
     setAmbienceEnabled(ambienceOn);
-    void detectHybridAICapability().then((cap) => {
-      setAiModeLabel(cap.modeLabel);
-    });
-    void fetchApiJson('/api/ping', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(READY),
-    });
-    void fetchWarRoomAndBases();
   });
 
   const panToTile = useCallback((tileX: number, tileY: number) => {
@@ -461,256 +266,121 @@ export default function App() {
     setFocusTarget({ tileX, tileY, seq: focusSeqRef.current });
   }, []);
 
-  const mountInteractiveState = useCallback((next: GameState) => {
+  const handleSelectCampaignLevel = useCallback((levelInput: number) => {
+    const lv = clampCampaignLevel(levelInput);
+    setSelectedLevel(lv);
+    setCampaignProgress((prev) => {
+      const next = { ...prev, selectedLevel: Math.min(prev.unlockedLevel, lv) };
+      saveLocal('empire:campaign:v1', next);
+      return next;
+    });
+    const ambient = createAmbientPreviewState(lv);
+    stateRef.current = ambient;
+    setActiveSpec(ambient.spec);
+    setSnapshot(makeSnapshot(ambient));
+  }, []);
+
+  const startCampaignLevel = useCallback((levelInput: number) => {
     unlockAudio();
+    const lv = clampCampaignLevel(levelInput);
+    const spec = getCampaignLevelSpec(lv);
+    const next = createInitialState(spec);
     matchIdRef.current += 1;
     completionHandledRef.current = '';
     accRef.current = 0;
     controlGroupsRef.current = {};
     stateRef.current = next;
-    setActiveSpec(next.spec);
-    const idleV = next.units.find(
-      (u) => u.team === 'player' && u.kind === 'villager' && u.order.type === 'idle',
-    );
-    const initUnitIds = idleV ? [idleV.id] : [];
-    selectedUnitIdsRef.current = initUnitIds;
+    setSelectedLevel(lv);
+    setActiveSpec(spec);
+
+    const vanguard = next.units
+      .filter((u) => u.team === 'player' && u.hp > 0 && u.kind !== 'villager')
+      .map((u) => u.id);
+    selectedUnitIdsRef.current = vanguard;
     selectedBuildingIdRef.current = null;
-    setSelectedUnitIds(initUnitIds);
+    setSelectedUnitIds(vanguard);
     setSelectedBuildingId(null);
-    setSnapshot(makeSnapshot(next, null, initUnitIds));
+    setSnapshot(makeSnapshot(next, null, vanguard));
     setPlacementKind(null);
     setDemolishMode(false);
     setRallyMode(false);
     setPaused(false);
-    setLastXpGained(0);
-    setLastPlunderGained({ wood: 0, food: 0, gold: 0 });
-    setCommentStatus('idle');
-    setPublishStatus('idle');
-    setFlairText(null);
+    setIsNewBestCrowns(false);
+    setIsNewBestTime(false);
     setSettingsOpen(false);
     setWhisper(getInstantAdvisorWhisper(next));
     setScreen('game');
+    if (!isLocalHost) journeys.start();
   }, []);
 
-  const startSkirmish = useCallback(
-    (spec: SkirmishSpec) => {
-      const next = createInitialState({
-        ...spec,
-        difficulty: spec.difficulty ?? difficulty,
-      });
-      if (community.fastestCommander && !spec.isCustom && !spec.isArchiveDaily) {
-        next.ghostBreach = {
-          username: community.fastestCommander.username,
-          timeSec: community.fastestCommander.timeSec,
-          tileX: 7.5,
-          tileY: 7.5,
-        };
-      }
-      mountInteractiveState(next);
-      if (!isLocalHost) journeys.start();
+  const returnToCampaignHome = useCallback(
+    (levelToPreview?: number) => {
+      const lv = clampCampaignLevel(levelToPreview ?? selectedLevel);
+      setSettingsOpen(false);
+      setPaused(false);
+      setPlacementKind(null);
+      setDemolishMode(false);
+      setRallyMode(false);
+      selectedUnitIdsRef.current = [];
+      selectedBuildingIdRef.current = null;
+      setSelectedUnitIds([]);
+      setSelectedBuildingId(null);
+      const ambient = createAmbientPreviewState(lv);
+      stateRef.current = ambient;
+      setActiveSpec(ambient.spec);
+      setSnapshot(makeSnapshot(ambient));
+      setScreen('war_room');
     },
-    [community.fastestCommander, difficulty, mountInteractiveState],
+    [selectedLevel],
   );
 
-  const syncTreasuryFromBaseState = useCallback(
-    (st: GameState) => {
-      if (st.mode !== 'base_builder') return career.treasury;
-      const liveTreasury: Resources = {
-        wood: Math.max(0, Math.floor(st.resources.player.wood)),
-        food: Math.max(0, Math.floor(st.resources.player.food)),
-        gold: Math.max(0, Math.floor(st.resources.player.gold)),
-      };
-      setCareer((prev) => {
-        const next = { ...prev, treasury: liveTreasury };
-        saveLocal('empire:career:v1', next);
-        return next;
-      });
-      return liveTreasury;
-    },
-    [career.treasury],
-  );
-
-  const openMyBaseBuilder = useCallback(() => {
-    const next = createBaseBuilderState(myBase, undefined, career.treasury);
-    mountInteractiveState(next);
-  }, [career.treasury, myBase, mountInteractiveState]);
-
-  const startPlayerRaid = useCallback(
-    (target: PlayerBaseBlueprint) => {
-      const next = createPlayerRaidState(target, dailySpec.playerCiv);
-      mountInteractiveState(next);
-    },
-    [dailySpec.playerCiv, mountInteractiveState],
-  );
-
-  const returnToHomeOverlay = useCallback(() => {
-    let latestBase = myBase;
-    let latestTreasury = career.treasury;
-    if (screen === 'game' && stateRef.current.mode === 'base_builder') {
-      const st = stateRef.current;
-      latestTreasury = syncTreasuryFromBaseState(st);
-      const chosenName = empireName.trim() || myBase?.empireName || 'Royal Homestead';
-      const draft = exportBaseBlueprint(st, myBase?.owner ?? 'YourKeep', chosenName);
-      latestBase = draft;
-      setMyBase(draft);
-      saveLocal('empire:myBase', draft);
-    }
-    setSettingsOpen(false);
-    setPaused(false);
-    setPlacementKind(null);
-    setDemolishMode(false);
-    setRallyMode(false);
-    selectedUnitIdsRef.current = [];
-    selectedBuildingIdRef.current = null;
-    setSelectedUnitIds([]);
-    setSelectedBuildingId(null);
-    const ambient = createBaseBuilderState(latestBase, undefined, latestTreasury);
+  const handleResetCampaign = useCallback(() => {
+    const fresh = createEmptyCampaignProgress();
+    setCampaignProgress(fresh);
+    setSelectedLevel(1);
+    saveLocal('empire:campaign:v1', fresh);
+    const ambient = createAmbientPreviewState(1);
     stateRef.current = ambient;
+    setActiveSpec(ambient.spec);
     setSnapshot(makeSnapshot(ambient));
-    setScreen('war_room');
-  }, [career.treasury, empireName, myBase, screen, syncTreasuryFromBaseState]);
+  }, []);
 
-  const handlePublishBase = useCallback(async () => {
-    unlockAudio();
-    const st = stateRef.current;
-    syncTreasuryFromBaseState(st);
-    const chosenName = empireName.trim() || myBase?.empireName || 'Royal Homestead';
-    const blueprint = exportBaseBlueprint(st, myBase?.owner ?? 'YourKeep', chosenName);
-    setMyBase(blueprint);
-    setEmpireName(blueprint.empireName);
-    saveLocal('empire:myBase', blueprint);
-    setPlayerBases((prev) => [blueprint, ...prev.filter((b) => b.owner !== blueprint.owner)]);
+  const handleMatchCompletion = useCallback((st: GameState) => {
+    if (st.outcome === 'playing') return;
+    const key = `${matchIdRef.current}:${st.outcome}`;
+    if (completionHandledRef.current === key) return;
+    completionHandledRef.current = key;
 
-    setPublishStatus('publishing');
-    const data = await fetchApiJson<{
-      saved?: boolean;
-      base?: PlayerBaseBlueprint;
-      bases?: PlayerBaseBlueprint[];
-    }>('/api/empire/bases', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        empireName: blueprint.empireName,
-        civ: blueprint.civ,
-        biome: blueprint.biome,
-        buildings: blueprint.buildings,
-        garrison: blueprint.garrison,
-      }),
-    });
-    if (data) {
-      if (data.base) {
-        setMyBase(data.base);
-        setEmpireName(data.base.empireName);
-        saveLocal('empire:myBase', data.base);
-      }
-      if (data.bases) setPlayerBases(data.bases);
-      setPublishStatus('published');
-    } else {
-      setPublishStatus('saved');
-    }
-  }, [empireName, myBase, syncTreasuryFromBaseState]);
+    const summary = computeScoreSummary(st);
+    const lv = st.spec.campaignLevel ?? 1;
 
-  const handleMatchCompletion = useCallback(
-    (st: GameState) => {
-      if (st.outcome === 'playing' || st.mode === 'base_builder') return;
-      const key = `${matchIdRef.current}:${st.outcome}`;
-      if (completionHandledRef.current === key) return;
-      completionHandledRef.current = key;
-
-      const summary = computeScoreSummary(st);
-      const evaluated = evaluateDailyBounties(st, generateDailyBounties(st.spec));
-      const bountyBonus = summary.victory
-        ? evaluated.filter((b) => b.completed).reduce((acc, b) => acc + b.bonusScore, 0)
-        : 0;
-      const totalScore = summary.score + bountyBonus;
-      const completedIds = evaluated.filter((b) => b.completed).map((b) => b.id);
-
-      const { nextProfile, xpGained, plunderGained } = recordCareerMatch(
-        career,
-        st,
-        completedIds,
-        totalScore,
+    setCampaignProgress((prev) => {
+      const result = recordCampaignResult(
+        prev,
+        lv,
+        summary.victory,
+        summary.crowns,
+        summary.timeSec,
+        summary.score,
       );
-      setCareer(nextProfile);
-      setLastXpGained(xpGained);
-      setLastPlunderGained(plunderGained);
-      saveLocal('empire:career:v1', nextProfile);
-
-      const isLiveTodayDaily =
-        !st.spec.isCustom && !st.spec.isArchiveDaily && st.mode !== 'raid';
-      let nextStreak = streak;
-      if (summary.victory && isLiveTodayDaily) {
-        if (lastWinDate !== st.spec.dateKey) {
-          const yesterday = new Date(Date.parse(`${st.spec.dateKey}T00:00:00Z`) - 86_400_000)
-            .toISOString()
-            .slice(0, 10);
-          nextStreak = lastWinDate === yesterday ? streak + 1 : 1;
-          setStreak(nextStreak);
-          setLastWinDate(st.spec.dateKey);
-          saveLocal('empire:streak', nextStreak);
-          saveLocal('empire:lastWinDate', st.spec.dateKey);
-        }
-        const updatedBest = Math.max(bestScore ?? 0, totalScore);
-        setBestScore(updatedBest);
-        saveLocal(`empire:best:${st.spec.dateKey}`, updatedBest);
+      setIsNewBestCrowns(result.isNewBestCrowns);
+      setIsNewBestTime(result.isNewBestTime);
+      if (summary.victory && lv < TOTAL_CAMPAIGN_LEVELS) {
+        setSelectedLevel(result.nextProgress.selectedLevel);
       }
+      saveLocal('empire:campaign:v1', result.nextProgress);
+      return result.nextProgress;
+    });
 
-      void composeBattleEpigraph(st, Math.max(1, nextStreak)).then((res) => {
-        setEpigraph(res.epigraph);
-      });
+    void composeBattleEpigraph(st, 1).then((res) => {
+      setEpigraph(res.epigraph);
+    });
 
-      if (!isLocalHost) journeys.end(summary.victory, summary.timeSec);
-      if (st.mode === 'raid' && st.raidTargetOwner) {
-        void fetchApiJson<{ bases?: PlayerBaseBlueprint[] }>('/api/empire/raid', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            defender: st.raidTargetOwner,
-            victory: summary.victory,
-          }),
-        }).then((data) => {
-          if (data?.bases) setPlayerBases(data.bases);
-        });
-      } else if (isLiveTodayDaily) {
-        void fetchApiJson<{
-          leaderboard?: LeaderboardRow[];
-          hallOfFame?: HallOfFameEntry[];
-          community?: CommunityWarStats;
-          rank?: number | null;
-          streak?: number;
-          flairAwarded?: string | null;
-        }>('/api/empire/complete', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            dateKey: st.spec.dateKey,
-            victory: summary.victory,
-            score: totalScore,
-            timeSec: summary.timeSec,
-            crowns: summary.crowns,
-            strategy: summary.strategyLabel,
-            wololos: st.stats.wololoConversions,
-          }),
-        }).then((data) => {
-          if (!data) return;
-          if (data.leaderboard) setLeaderboard(data.leaderboard);
-          if (data.hallOfFame) setHallOfFame(data.hallOfFame);
-          if (data.community) setCommunity(data.community);
-          if (data.rank !== undefined) setRank(data.rank);
-          if (typeof data.streak === 'number') setStreak(data.streak);
-          if (data.flairAwarded) setFlairText(data.flairAwarded);
-        });
-      }
-    },
-    [bestScore, career, lastWinDate, streak],
-  );
+    if (!isLocalHost) journeys.end(summary.victory, summary.timeSec);
+  }, []);
 
   const effectiveSimSpeed =
-    screen === 'war_room'
-      ? 0.5
-      : stateRef.current.mode !== 'base_builder' && (paused || settingsOpen)
-        ? 0
-        : gameSpeed;
+    screen === 'war_room' ? 0.35 : paused || settingsOpen ? 0 : gameSpeed;
 
   useFixedSimulationLoop(true, effectiveSimSpeed, (elapsedSec) => {
     const st = stateRef.current;
@@ -723,6 +393,9 @@ export default function App() {
     const STEP = 0.05;
     let stepped = false;
     while (accRef.current >= STEP && st.outcome === 'playing') {
+      if (screen === 'war_room') {
+        st.enemyWaveTimer = 999999;
+      }
       stepGame(st, STEP);
       accRef.current -= STEP;
       stepped = true;
@@ -733,10 +406,7 @@ export default function App() {
       return;
     }
 
-    stepAmbienceAudio(
-      !paused && !settingsOpen && st.outcome === 'playing',
-      st.mode !== 'base_builder',
-    );
+    stepAmbienceAudio(!paused && !settingsOpen && st.outcome === 'playing', true);
 
     if (st.soundEvents.length > 0) {
       flushStateSounds(st.soundEvents);
@@ -752,7 +422,9 @@ export default function App() {
       }
       if (
         selectedBuildingIdRef.current !== null &&
-        !st.buildings.some((b) => b.id === selectedBuildingIdRef.current && b.team === 'player' && b.hp > 0)
+        !st.buildings.some(
+          (b) => b.id === selectedBuildingIdRef.current && b.team === 'player' && b.hp > 0,
+        )
       ) {
         selectedBuildingIdRef.current = null;
         setSelectedBuildingId(null);
@@ -791,7 +463,7 @@ export default function App() {
 
     if (isLocalHost && e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'v') {
       e.preventDefault();
-      if (st.outcome !== 'playing' || st.mode === 'base_builder') return;
+      if (st.outcome !== 'playing') return;
       const enemyTc = st.buildings.find(
         (b) => b.team === 'enemy' && b.kind === 'town_center' && b.hp > 0,
       );
@@ -818,24 +490,24 @@ export default function App() {
           facing: 1,
           animPhase: 0,
         });
-        st.timeSec = 111.95;
+        st.timeSec = 51.95;
         st.stats.wololoConversions = 2;
         st.stats.cheekyWololo = true;
-        st.stats.enemyUnitsSlain = 9;
-        st.stats.enemyBuildingsRazed = 1;
+        st.stats.enemyUnitsSlain = 11;
+        st.stats.enemyBuildingsRazed = 2;
         stepGame(st, 0.05);
       }
       st.outcome = 'victory';
-      st.timeSec = 112;
+      st.timeSec = 52;
       st.stats.wololoConversions = 2;
       st.stats.cheekyWololo = true;
-      st.stats.enemyUnitsSlain = 9;
-      st.stats.enemyBuildingsRazed = 2;
+      st.stats.enemyUnitsSlain = 11;
+      st.stats.enemyBuildingsRazed = 3;
       if (!st.timeline) st.timeline = [];
       if (st.timeline.length < 2) {
-        st.timeline.push({ t: 56, playerPower: 290, enemyPower: 240 });
+        st.timeline.push({ t: 26, playerPower: 310, enemyPower: 230 });
       }
-      st.timeline.push({ t: 112, playerPower: 520, enemyPower: 65 });
+      st.timeline.push({ t: 52, playerPower: 540, enemyPower: 60 });
       flushStateSounds(st.soundEvents);
       setSnapshot(makeSnapshot(st, selectedBuildingIdRef.current, selectedUnitIdsRef.current));
       handleMatchCompletion(st);
@@ -931,6 +603,10 @@ export default function App() {
         flushStateSounds(st.soundEvents);
         setSnapshot(makeSnapshot(st, selectedBuildingIdRef.current, selectedUnitIdsRef.current));
       }
+    } else if (e.key.toLowerCase() === 'a') {
+      unlockAudio();
+      cmdAttackEnemyKeep(st, 'player');
+      flushStateSounds(st.soundEvents);
     } else if (e.key === ' ') {
       e.preventDefault();
       if (selectedUnitIdsRef.current.length > 0) {
@@ -942,7 +618,7 @@ export default function App() {
       } else {
         handleFocusKeep();
       }
-    } else if (e.key.toLowerCase() === 'p' && st.mode !== 'base_builder' && st.outcome === 'playing') {
+    } else if (e.key.toLowerCase() === 'p' && st.outcome === 'playing') {
       setPaused((v) => !v);
     } else if (e.key.toLowerCase() === 'g') {
       unlockAudio();
@@ -950,13 +626,6 @@ export default function App() {
         flushStateSounds(st.soundEvents);
         setSnapshot(makeSnapshot(st, selectedBuildingIdRef.current, selectedUnitIdsRef.current));
       }
-    } else if (e.key.toLowerCase() === 'x' && st.mode === 'base_builder') {
-      unlockAudio();
-      setDemolishMode((prev) => {
-        const next = !prev;
-        if (next) setPlacementKind(null);
-        return next;
-      });
     } else {
       const buildMap: Record<string, BuildingKind> = {
         q: 'homestead',
@@ -1053,7 +722,8 @@ export default function App() {
     unlockAudio();
     const st = stateRef.current;
     const b = st.buildings.find(
-      (bld) => bld.id === buildingId && bld.team === 'player' && bld.hp > 0 && bld.kind !== 'town_center',
+      (bld) =>
+        bld.id === buildingId && bld.team === 'player' && bld.hp > 0 && bld.kind !== 'town_center',
     );
     if (!b) return;
     if (cmdDemolishBuilding(st, 'player', b.tileX, b.tileY)) {
@@ -1131,71 +801,9 @@ export default function App() {
     cmdTriggerTaunt(stateRef.current, id);
   };
 
-  const handlePostComment = async () => {
-    const st = stateRef.current;
-    const code =
-      st.spec.isCustom && !st.spec.isArchiveDaily && st.mode !== 'raid'
-        ? encodeSkirmishCode(st.spec)
-        : null;
-    const evaluated = evaluateDailyBounties(st, generateDailyBounties(st.spec));
-    const bonus =
-      st.outcome === 'victory'
-        ? evaluated.filter((b) => b.completed).reduce((acc, b) => acc + b.bonusScore, 0)
-        : 0;
-    const text =
-      formatChronicleComment(st, Math.max(1, streak), bonus) +
-      (code ? `\nChallenge Code: \`${code}\`` : '');
-
-    setCommentStatus('posting');
-    const data = await fetchApiJson<{ posted?: boolean }>('/api/empire/comment', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ dateKey: st.spec.dateKey, text }),
-    });
-    if (data?.posted) {
-      setCommentStatus('posted');
-      return;
-    }
-    try {
-      await navigator.clipboard?.writeText(text);
-      setCommentStatus('copied');
-    } catch {
-      setCommentStatus('error');
-    }
-  };
-
-  const handleCopyChronicle = async () => {
-    const st = stateRef.current;
-    const code =
-      st.spec.isCustom && !st.spec.isArchiveDaily && st.mode !== 'raid'
-        ? encodeSkirmishCode(st.spec)
-        : null;
-    const evaluated = evaluateDailyBounties(st, generateDailyBounties(st.spec));
-    const bonus =
-      st.outcome === 'victory'
-        ? evaluated.filter((b) => b.completed).reduce((acc, b) => acc + b.bonusScore, 0)
-        : 0;
-    const text =
-      formatChronicleComment(st, Math.max(1, streak), bonus) +
-      (code ? `\nChallenge Code: \`${code}\`` : '');
-    try {
-      await navigator.clipboard?.writeText(text);
-      setCommentStatus('copied');
-    } catch {
-      setCommentStatus('error');
-    }
-  };
-
-  const handleCraftPrompt = useCallback(async (prompt: string) => {
-    const res = await craftSkirmishFromPrompt(prompt);
-    return {
-      spec: res.spec,
-      shareCode: res.shareCode,
-      flavorSummary: res.flavorSummary,
-    };
-  }, []);
-
   const st = stateRef.current;
+  const currentActiveLevel = activeSpec.campaignLevel ?? selectedLevel;
+
   const toggleMute = () => {
     const next = !muted;
     setMutedState(next);
@@ -1211,41 +819,7 @@ export default function App() {
     });
   };
 
-  const isTerminalOutcome =
-    st.mode !== 'base_builder' && (st.outcome === 'victory' || st.outcome === 'defeat');
-  const chronicleBounties = isTerminalOutcome ? evaluateDailyBounties(st, activeBounties) : [];
-  const chronicleBountyBonus =
-    isTerminalOutcome && st.outcome === 'victory'
-      ? chronicleBounties.filter((b) => b.completed).reduce((acc, b) => acc + b.bonusScore, 0)
-      : 0;
-  const chronicleSummary = isTerminalOutcome ? computeScoreSummary(st) : null;
-  const chronicleTotalScore = chronicleSummary ? chronicleSummary.score + chronicleBountyBonus : 0;
-  const chronicleStandings = isTerminalOutcome
-    ? buildLiveDailyStandings(
-        st.spec,
-        leaderboard,
-        chronicleSummary?.victory
-          ? {
-              username: 'You',
-              score: chronicleTotalScore,
-              timeSec: chronicleSummary.timeSec,
-              crowns: chronicleSummary.crowns,
-              strategy: chronicleSummary.strategyLabel,
-              wololos: st.stats.wololoConversions,
-            }
-          : null,
-        rank,
-      )
-    : [];
-  const chronicleRivalBanner = isTerminalOutcome
-    ? computeRivalChallenge(
-        chronicleStandings,
-        chronicleSummary?.victory ? chronicleTotalScore : null,
-        chronicleSummary?.timeSec ?? null,
-        st.spec.parSec,
-      )
-    : undefined;
-  const careerRank = getCareerRankInfo(career.xp);
+  const isTerminalOutcome = st.outcome === 'victory' || st.outcome === 'defeat';
 
   return (
     <main
@@ -1304,40 +878,17 @@ export default function App() {
 
       {screen === 'war_room' ? (
         <WarRoomScreen
-          dailySpec={dailySpec}
-          streak={streak}
-          bestScore={bestScore}
-          rank={rank}
-          leaderboard={leaderboard}
-          hallOfFame={hallOfFame}
-          community={community}
-          aiModeLabel={aiModeLabel}
-          playerBases={playerBases}
-          hasSavedBase={myBase !== null}
-          difficulty={difficulty}
-          onSelectDifficulty={setDifficulty}
-          career={career}
-          dailyBounties={dailyBounties}
-          onPlayDaily={() => startSkirmish({ ...dailySpec, difficulty })}
-          onOpenMyBase={openMyBaseBuilder}
-          onRaidPlayerBase={startPlayerRaid}
-          onOpenSettings={() => {
-            setSettingsInitialTab('settings');
-            setSettingsOpen(true);
-          }}
-          onOpenLeaderboard={() => {
-            setSettingsInitialTab('ranks');
-            setSettingsOpen(true);
-          }}
-          onPlayCustomSpec={(spec) => startSkirmish({ ...spec, difficulty: spec.difficulty ?? difficulty })}
-          onCraftPrompt={handleCraftPrompt}
+          progress={campaignProgress}
+          selectedLevel={selectedLevel}
+          onSelectLevel={handleSelectCampaignLevel}
+          onStartLevel={startCampaignLevel}
+          onOpenSettings={() => setSettingsOpen(true)}
         />
       ) : (
         <>
           <EmpireHud
             spec={activeSpec}
-            mode={st.mode}
-            raidTargetName={st.raidTargetOwner}
+            mode="skirmish"
             snapshot={snapshot}
             selectedUnitIds={selectedUnitIds}
             selectedBuildingId={selectedBuildingId}
@@ -1347,13 +898,9 @@ export default function App() {
             gameSpeed={gameSpeed}
             paused={paused}
             onTogglePause={() => setPaused((v) => !v)}
-            publishStatus={publishStatus}
-            basePublished={publishStatus === 'published' || publishStatus === 'saved'}
             demolishMode={demolishMode}
             onDemolishSelectedBuilding={handleDemolishSelectedBuilding}
             rallyMode={rallyMode}
-            empireName={empireName}
-            onChangeEmpireName={setEmpireName}
             onToggleDemolish={() => {
               unlockAudio();
               setRallyMode(false);
@@ -1372,20 +919,11 @@ export default function App() {
             onCancelQueueItem={handleCancelQueueItem}
             onRingTownBell={handleRingTownBell}
             onFocusKeep={handleFocusKeep}
-            onFocusGhostBreach={() => {
-              const gb = stateRef.current.ghostBreach;
-              if (gb) panToTile(gb.tileX + 0.5, gb.tileY + 0.5);
-            }}
             onFilterSelectedKind={handleFilterSelectedKind}
             onAdvanceAge={handleAdvanceAge}
             onToggleSpeed={cycleSpeed}
             onToggleMute={toggleMute}
-            onOpenSettings={() => {
-              setSettingsInitialTab('settings');
-              setSettingsOpen(true);
-            }}
-            onPublishBase={() => void handlePublishBase()}
-            onDoneBaseBuilder={returnToHomeOverlay}
+            onOpenSettings={() => setSettingsOpen(true)}
             onAskScout={() => {
               unlockAudio();
               void askHybridScoutAdvisor(stateRef.current).then((w) => setWhisper(w));
@@ -1406,53 +944,39 @@ export default function App() {
               setPlacementKind(kind);
             }}
             onTaunt={handleTaunt}
-            onExitToWarRoom={returnToHomeOverlay}
+            onExitToWarRoom={() => returnToCampaignHome(currentActiveLevel)}
           />
-          <ChronicleModal
-            open={isTerminalOutcome}
-            state={st}
-            streak={Math.max(1, streak)}
-            rank={rank}
-            flairText={flairText}
-            epigraph={epigraph}
-            shareCode={
-              st.spec.isCustom && !st.spec.isArchiveDaily && st.mode !== 'raid'
-                ? encodeSkirmishCode(st.spec)
-                : null
-            }
-            commentStatus={commentStatus}
-            bounties={chronicleBounties}
-            bountyBonusScore={chronicleBountyBonus}
-            rivalBanner={chronicleRivalBanner}
-            careerRank={careerRank}
-            xpGained={lastXpGained}
-            plunderGained={lastPlunderGained}
-            onOpenLeaderboard={() => {
-              setSettingsInitialTab('ranks');
-              setSettingsOpen(true);
-            }}
-            onPostComment={() => void handlePostComment()}
-            onCopyChronicle={() => void handleCopyChronicle()}
-            onPlayAgain={() => {
-              if (st.mode === 'raid' && st.raidTargetOwner) {
-                const target = playerBases.find((b) => b.owner === st.raidTargetOwner);
-                if (target) {
-                  startPlayerRaid(target);
-                  return;
-                }
+
+          {isTerminalOutcome && (
+            <ChronicleModal
+              state={st}
+              epigraph={epigraph}
+              isNewBestCrowns={isNewBestCrowns}
+              isNewBestTime={isNewBestTime}
+              totalCampaignCrowns={campaignProgress.totalCrowns}
+              onNextLevel={
+                currentActiveLevel < TOTAL_CAMPAIGN_LEVELS
+                  ? () => startCampaignLevel(currentActiveLevel + 1)
+                  : undefined
               }
-              startSkirmish(activeSpec);
-            }}
-            onBackToWarRoom={returnToHomeOverlay}
-          />
+              onReplay={() => startCampaignLevel(currentActiveLevel)}
+              onBackToLevels={() =>
+                returnToCampaignHome(
+                  st.outcome === 'victory'
+                    ? Math.min(TOTAL_CAMPAIGN_LEVELS, currentActiveLevel + 1)
+                    : currentActiveLevel,
+                )
+              }
+            />
+          )}
         </>
       )}
 
       <SettingsModal
         open={settingsOpen}
-        initialTab={settingsInitialTab}
         onClose={() => setSettingsOpen(false)}
         inMatch={screen === 'game'}
+        currentLevel={currentActiveLevel}
         muted={muted}
         onToggleMute={toggleMute}
         ambienceEnabled={ambienceOn}
@@ -1473,20 +997,10 @@ export default function App() {
           })
         }
         onTaunt={handleTaunt}
-        onExitToMainMenu={returnToHomeOverlay}
-        dailySpec={dailySpec}
-        streak={streak}
-        bestScore={bestScore}
-        rank={rank}
-        leaderboard={leaderboard}
-        hallOfFame={hallOfFame}
-        playerBases={playerBases}
-        career={career}
-        community={community}
-        aiModeLabel={aiModeLabel}
-        onRaidPlayerBase={startPlayerRaid}
-        onPlayCustomSpec={(spec) => startSkirmish({ ...spec, difficulty: spec.difficulty ?? difficulty })}
-        onCraftPrompt={handleCraftPrompt}
+        onRestartLevel={() => startCampaignLevel(currentActiveLevel)}
+        onExitToLevels={() => returnToCampaignHome(currentActiveLevel)}
+        campaignProgress={campaignProgress}
+        onResetCampaign={handleResetCampaign}
       />
     </main>
   );

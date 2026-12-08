@@ -3,120 +3,106 @@
     "route": "/splash.html",
     "component": "Splash",
     "file": "src/client/splash.tsx",
-    "selectorRoleOrText": "role=button[name=\"SOUND THE HORN — PLAY DAILY\"s]",
-    "description": "Primary Reddit feed splash call-to-arms button that invokes requestExpandedMode(..., 'game') to launch the Daily Siege."
+    "selectorRoleOrText": "[data-testid=\"splash-play-cta\"]",
+    "description": "Primary Reddit feed splash call-to-arms button that launches the 50-Level CPU Siege Campaign."
+  },
+  "campaign_home": {
+    "route": "/game.html#war_room",
+    "component": "WarRoomScreen",
+    "file": "src/ui/WarRoomScreen.tsx",
+    "selectorRoleOrText": "[data-testid=\"campaign-home\"]",
+    "description": "Translucent 50-Level Offline CPU Campaign home overlay floating over the live isometric village."
+  },
+  "campaign_progress_pill": {
+    "route": "/game.html#war_room",
+    "component": "WarRoomScreen",
+    "file": "src/ui/WarRoomScreen.tsx",
+    "selectorRoleOrText": "[data-testid=\"campaign-progress-pill\"]",
+    "description": "Header campaign summary pill displaying Cleared X/50 Levels and Y/150 Total Crowns."
+  },
+  "campaign_chapter_tabs": {
+    "route": "/game.html#war_room",
+    "component": "WarRoomScreen",
+    "file": "src/ui/WarRoomScreen.tsx",
+    "selectorRoleOrText": "[data-testid=\"campaign-chapter-tabs\"]",
+    "description": "Five-chapter segmented tab bar (I: 1-10, II: 11-20, III: 21-30, IV: 31-40, V: 41-50)."
+  },
+  "campaign_level_grid": {
+    "route": "/game.html#war_room",
+    "component": "WarRoomScreen",
+    "file": "src/ui/WarRoomScreen.tsx",
+    "selectorRoleOrText": "[data-testid=\"campaign-level-grid\"]",
+    "description": "10-level chapter grid displaying level numbers, 0-3 Crown pips, Boss badges, and lock states."
+  },
+  "campaign_level_card": {
+    "route": "/game.html#war_room",
+    "component": "WarRoomScreen",
+    "file": "src/ui/WarRoomScreen.tsx",
+    "selectorRoleOrText": "[data-testid=\"campaign-level-card\"]",
+    "description": "Selected CPU Rival briefing card showing map name, 3-Crown target time, Civ matchup, and tactical hint."
   },
   "war_room_play_daily": {
     "route": "/game.html#war_room",
     "component": "WarRoomScreen",
     "file": "src/ui/WarRoomScreen.tsx",
     "selectorRoleOrText": "[data-testid=\"war-room-play-daily\"]",
-    "description": "Translucent primary Tap-to-Play button floating over the live village that immediately starts Today's Daily Siege."
-  },
-  "home_my_base_btn": {
-    "route": "/game.html#war_room",
-    "component": "WarRoomScreen",
-    "file": "src/ui/WarRoomScreen.tsx",
-    "selectorRoleOrText": "[data-testid=\"home-my-base-btn\"]",
-    "description": "Second translucent Home button opening the persistent Age-of-Empires My Base sandbox builder (Farms, Stone Walls, Pond Fish, Horses)."
-  },
-  "home_raid_players_btn": {
-    "route": "/game.html#war_room",
-    "component": "WarRoomScreen",
-    "file": "src/ui/WarRoomScreen.tsx",
-    "selectorRoleOrText": "[data-testid=\"home-raid-players-btn\"]",
-    "description": "Third translucent Home button toggling the Clash-of-Clans style Raid Players target sheet."
+    "description": "Primary gold BATTLE — LEVEL N button launching the selected CPU Rival siege."
   },
   "home_settings_btn": {
     "route": "/game.html#war_room",
     "component": "WarRoomScreen",
     "file": "src/ui/WarRoomScreen.tsx",
     "selectorRoleOrText": "[data-testid=\"home-settings-btn\"]",
-    "description": "Top-right frosted-glass Settings button opening the Settings, War Room Ranks & Archive, and Skirmish Forge drawer."
+    "description": "Top-right frosted-glass Settings button opening offline audio, speed, minimap, and campaign reset controls."
   },
   "settings_close_btn": {
     "route": "/game.html#settings",
     "component": "SettingsModal",
     "file": "src/ui/SettingsModal.tsx",
     "selectorRoleOrText": "[data-testid=\"settings-close-btn\"]",
-    "description": "Close button inside the translucent Settings & War Room modal."
+    "description": "Close button inside the translucent offline Settings modal."
   },
-  "war_room_ranks_tab": {
+  "settings_toggle_sound": {
     "route": "/game.html#settings",
     "component": "SettingsModal",
     "file": "src/ui/SettingsModal.tsx",
-    "selectorRoleOrText": "[data-testid=\"settings-tab-ranks\"]",
-    "description": "Settings drawer tab displaying Today's subreddit leaderboard standings and the Past Daily Chronicles Practice Archive."
+    "selectorRoleOrText": "[data-testid=\"settings-toggle-sound\"]",
+    "description": "Offline Sound Effects & War Horns toggle in SettingsModal."
   },
-  "skirmish_forge_tab": {
+  "settings_toggle_ambience": {
     "route": "/game.html#settings",
     "component": "SettingsModal",
     "file": "src/ui/SettingsModal.tsx",
-    "selectorRoleOrText": "[data-testid=\"settings-tab-forge\"]",
-    "description": "Settings drawer tab opening the Natural-Language Skirmish Forge and PE-... Reddit Challenge Code decoder."
+    "selectorRoleOrText": "[data-testid=\"settings-toggle-ambience\"]",
+    "description": "Procedural Medieval Lute & Meadow Ambience toggle in SettingsModal."
   },
-  "forge_prompt_input": {
-    "route": "/game.html#settings",
-    "component": "SettingsModal",
-    "file": "src/ui/SettingsModal.tsx",
-    "selectorRoleOrText": "role=textbox[name=\"Custom Siege Prompt or Challenge Code\"s]",
-    "description": "Text input accepting plain-English custom battle prompts or shareable PE-... challenge codes."
-  },
-  "forge_craft_btn": {
-    "route": "/game.html#settings",
-    "component": "SettingsModal",
-    "file": "src/ui/SettingsModal.tsx",
-    "selectorRoleOrText": "role=button[name=\"Forge\"s]",
-    "description": "Submit button that compiles the forge prompt into an A*-walkability-verified SkirmishSpec and PE-... share code."
-  },
-  "war_room_archive_play": {
-    "route": "/game.html#settings",
-    "component": "SettingsModal",
-    "file": "src/ui/SettingsModal.tsx",
-    "selectorRoleOrText": "[data-testid=\"archive-play-0\"]",
-    "description": "Practice Archive launch button allowing commanders to replay deterministic past Daily Sieges."
-  },
-  "hud_publish_base_btn": {
-    "route": "/game.html#base_builder",
+  "hud_level_pill": {
+    "route": "/game.html#game",
     "component": "EmpireHud",
     "file": "src/ui/EmpireHud.tsx",
-    "selectorRoleOrText": "[data-testid=\"hud-publish-base-btn\"]",
-    "description": "Emerald frosted-glass Publish Base button in My Base mode saving the player's fortress layout for Clash-style community raids."
+    "selectorRoleOrText": "[data-testid=\"hud-level-pill\"]",
+    "description": "Top-left Campaign Level & Rival Warlord badge (highlights 2x SURGE! in the final 45s)."
   },
-  "hud_empire_name_input": {
-    "route": "/game.html#base_builder",
+  "hud_pause_btn": {
+    "route": "/game.html#game",
     "component": "EmpireHud",
     "file": "src/ui/EmpireHud.tsx",
-    "selectorRoleOrText": "[data-testid=\"hud-empire-name-input\"]",
-    "description": "Translucent citadel naming input in My Base mode allowing players to title their fortress before publishing."
-  },
-  "hud_demolish_btn": {
-    "route": "/game.html#base_builder",
-    "component": "EmpireHud",
-    "file": "src/ui/EmpireHud.tsx",
-    "selectorRoleOrText": "[data-testid=\"hud-demolish-btn\"]",
-    "description": "My Base builder Demolish toggle pill allowing players to clear placed structures for a 75% resource refund."
-  },
-  "hud_raid_destruction_pill": {
-    "route": "/game.html#raid",
-    "component": "EmpireHud",
-    "file": "src/ui/EmpireHud.tsx",
-    "selectorRoleOrText": "[data-testid=\"hud-raid-destruction-pill\"]",
-    "description": "Live Clash-style Raid Destruction percentage pill shown when raiding published Redditor citadels."
+    "selectorRoleOrText": "[data-testid=\"hud-pause-btn\"]",
+    "description": "Top-right tactical Pause/Resume button ([P])."
   },
   "hud_age_up_btn": {
     "route": "/game.html#game",
     "component": "EmpireHud",
     "file": "src/ui/EmpireHud.tsx",
     "selectorRoleOrText": "[data-testid=\"hud-age-up-btn\"]",
-    "description": "Castle Age advancement pill (+15% unit HP & attack, +250 Keep HP, gold roof trim, unlocks Counterweight Trebuchets)."
+    "description": "Castle Age advancement pill (+15% unit HP & attack, +250 Keep HP, unlocks Counterweight Trebuchets)."
   },
   "hud_train_trebuchet": {
     "route": "/game.html#game",
     "component": "EmpireHud",
     "file": "src/ui/EmpireHud.tsx",
     "selectorRoleOrText": "[data-testid=\"hud-train-trebuchet\"]",
-    "description": "Counterweight Trebuchet command card inside the Train dock (unlocked in Castle Age II with a Watchtower)."
+    "description": "Counterweight Trebuchet command card inside the Train dock."
   },
   "hud_resource_ledger": {
     "route": "/game.html#game",
@@ -137,105 +123,21 @@
     "component": "EmpireHud",
     "file": "src/ui/EmpireHud.tsx",
     "selectorRoleOrText": "role=button[name=\"Taunts\"s]",
-    "description": "Top-right frosted war-horn icon button toggling the classic Age-of-Empires taunt popover (30 Wololo!, 11, 14, 1)."
+    "description": "Top-right frosted war-horn icon button toggling the classic Age-of-Empires taunt popover."
   },
   "hud_speed_toggle": {
     "route": "/game.html#game",
     "component": "EmpireHud",
     "file": "src/ui/EmpireHud.tsx",
     "selectorRoleOrText": "[data-testid=\"hud-speed-toggle\"]",
-    "description": "Top floating pill simulation speed toggle switching active RTS pace between 1× and 1.5×."
+    "description": "Top floating pill simulation speed toggle cycling 1×, 1.5×, and 2×."
   },
   "hud_onboarding_steps": {
     "route": "/game.html#game",
     "component": "EmpireHud",
     "file": "src/ui/EmpireHud.tsx",
     "selectorRoleOrText": "[data-testid=\"hud-onboarding-steps\"]",
-    "description": "Slim translucent contextual onboarding objective strip guiding opening economy, build, and assault steps."
-  },
-  "squad_idle_villager": {
-    "route": "/game.html#game",
-    "component": "EmpireHud",
-    "file": "src/ui/EmpireHud.tsx",
-    "selectorRoleOrText": "role=button[name=/^Idle \\(\\d+\\)$/]",
-    "description": "Quick-select micro-pill highlighting and selecting idle Villagers."
-  },
-  "squad_all_army": {
-    "route": "/game.html#game",
-    "component": "EmpireHud",
-    "file": "src/ui/EmpireHud.tsx",
-    "selectorRoleOrText": "role=button[name=/^Army \\(\\d+\\)$/]",
-    "description": "Quick-select micro-pill selecting all living player military units."
-  },
-  "squad_siege_keep": {
-    "route": "/game.html#game",
-    "component": "EmpireHud",
-    "file": "src/ui/EmpireHud.tsx",
-    "selectorRoleOrText": "role=button[name=\"Siege Keep!\"s]",
-    "description": "One-tap assault micro-pill marching all mustered military units onto the Rival Town Center."
-  },
-  "dock_mode_train": {
-    "route": "/game.html#game",
-    "component": "EmpireHud",
-    "file": "src/ui/EmpireHud.tsx",
-    "selectorRoleOrText": "role=button[name=\"Train\"s]",
-    "description": "Floating glass dock mode switch revealing the 6-unit production deck."
-  },
-  "dock_mode_build": {
-    "route": "/game.html#game",
-    "component": "EmpireHud",
-    "file": "src/ui/EmpireHud.tsx",
-    "selectorRoleOrText": "role=button[name=\"Build\"s]",
-    "description": "Floating glass dock mode switch revealing the 8-structure placement deck (Camp, Farm, Wall, Barracks, Range, Stable, Monastery, Tower)."
-  },
-  "minimap_canvas": {
-    "route": "/game.html#game",
-    "component": "IsoCanvas",
-    "file": "src/rendering/IsoCanvas.tsx",
-    "selectorRoleOrText": "main canvas >> nth=1",
-    "description": "Interactive top-right translucent isometric diamond minimap canvas."
-  },
-  "chronicle_modal": {
-    "route": "/game.html#game",
-    "component": "ChronicleModal",
-    "file": "src/ui/ChronicleModal.tsx",
-    "selectorRoleOrText": "[data-testid=\"chronicle-modal\"]",
-    "description": "Translucent frosted-glass end-state Siege Chronicle modal with 1-3 Crowns and Post War Chronicle to Comments CTA."
-  },
-  "home_leaderboard_btn": {
-    "route": "/game.html#war_room",
-    "component": "WarRoomScreen",
-    "file": "src/ui/WarRoomScreen.tsx",
-    "selectorRoleOrText": "[data-testid=\"home-leaderboard-btn\"]",
-    "description": "One-tap Home War Room button opening the 3-League Leaderboard Hub (Today's Siege, Hall of Fame, Raid Citadels)."
-  },
-  "war_room_difficulty_bar": {
-    "route": "/game.html#war_room",
-    "component": "WarRoomScreen",
-    "file": "src/ui/WarRoomScreen.tsx",
-    "selectorRoleOrText": "[data-testid=\"war-room-difficulty-bar\"]",
-    "description": "Three-tier War Room difficulty selector (Standard 1x, Veteran 1.2x, Imperial 1.35x)."
-  },
-  "war_room_bounties": {
-    "route": "/game.html#war_room",
-    "component": "WarRoomScreen",
-    "file": "src/ui/WarRoomScreen.tsx",
-    "selectorRoleOrText": "[data-testid=\"war-room-bounties\"]",
-    "description": "Daily rotating 3 Royal Bounties progress strip awarding +200 score bonuses."
-  },
-  "war_room_week_strip": {
-    "route": "/game.html#war_room",
-    "component": "WarRoomScreen",
-    "file": "src/ui/WarRoomScreen.tsx",
-    "selectorRoleOrText": "[data-testid=\"war-room-week-strip\"]",
-    "description": "Seven-day Crown streak calendar strip allowing instant replay of past daily sieges."
-  },
-  "leaderboard_league_tabs": {
-    "route": "/game.html#settings",
-    "component": "SettingsModal",
-    "file": "src/ui/SettingsModal.tsx",
-    "selectorRoleOrText": "[data-testid=\"leaderboard-league-tabs\"]",
-    "description": "Three-League segmented tab bar switching between Today's Siege, Imperial Hall of Fame, and Raid Citadels."
+    "description": "Slim translucent fast-action objective strip guiding rapid army training and river assault."
   },
   "hud_keep_btn": {
     "route": "/game.html#game",
@@ -249,20 +151,76 @@
     "component": "EmpireHud",
     "file": "src/ui/EmpireHud.tsx",
     "selectorRoleOrText": "[data-testid=\"hud-selection-inspector\"]",
-    "description": "Contextual unit & building inspector showing HP, training queue refund chips, Rally Point, and Town Bell controls."
+    "description": "Contextual unit & building inspector showing HP, training queue refund chips, Rally Point, Demolish, and Town Bell controls."
   },
-  "chronicle_rival_banner": {
+  "squad_idle_villager": {
+    "route": "/game.html#game",
+    "component": "EmpireHud",
+    "file": "src/ui/EmpireHud.tsx",
+    "selectorRoleOrText": "role=button[name=/^Idle \\(\\d+\\)$/]",
+    "description": "Quick-select micro-pill highlighting and selecting Villagers."
+  },
+  "squad_all_army": {
+    "route": "/game.html#game",
+    "component": "EmpireHud",
+    "file": "src/ui/EmpireHud.tsx",
+    "selectorRoleOrText": "role=button[name=/^Army \\(\\d+\\)$/]",
+    "description": "Quick-select micro-pill selecting all living player military units."
+  },
+  "squad_siege_keep": {
+    "route": "/game.html#game",
+    "component": "EmpireHud",
+    "file": "src/ui/EmpireHud.tsx",
+    "selectorRoleOrText": "role=button[name=\"Siege Keep!\"s]",
+    "description": "One-tap assault micro-pill marching all mustered military units across the river onto the CPU Rival Keep."
+  },
+  "dock_mode_train": {
+    "route": "/game.html#game",
+    "component": "EmpireHud",
+    "file": "src/ui/EmpireHud.tsx",
+    "selectorRoleOrText": "role=button[name=\"Train\"s]",
+    "description": "Floating glass dock mode switch revealing the 8-unit production deck."
+  },
+  "dock_mode_build": {
+    "route": "/game.html#game",
+    "component": "EmpireHud",
+    "file": "src/ui/EmpireHud.tsx",
+    "selectorRoleOrText": "role=button[name=\"Build\"s]",
+    "description": "Floating glass dock mode switch revealing the 8-structure placement deck."
+  },
+  "minimap_canvas": {
+    "route": "/game.html#game",
+    "component": "IsoCanvas",
+    "file": "src/rendering/IsoCanvas.tsx",
+    "selectorRoleOrText": "main canvas >> nth=1",
+    "description": "Interactive top-right translucent isometric diamond minimap canvas."
+  },
+  "chronicle_modal": {
     "route": "/game.html#game",
     "component": "ChronicleModal",
     "file": "src/ui/ChronicleModal.tsx",
-    "selectorRoleOrText": "[data-testid=\"chronicle-rival-banner\"]",
-    "description": "Post-match Rival Challenge banner showing live daily rank and exact point gap to overtake the next commander."
+    "selectorRoleOrText": "[data-testid=\"chronicle-modal\"]",
+    "description": "Post-battle Victory / Defeat modal showing 1-3 Crowns, Clear Time vs Par, Momentum chart, and Next Level CTA."
+  },
+  "chronicle_next_level_btn": {
+    "route": "/game.html#game",
+    "component": "ChronicleModal",
+    "file": "src/ui/ChronicleModal.tsx",
+    "selectorRoleOrText": "[data-testid=\"chronicle-next-level-btn\"]",
+    "description": "Primary gold NEXT LEVEL — LEVEL N+1 button advancing directly to the next CPU Rival siege."
+  },
+  "chronicle_levels_btn": {
+    "route": "/game.html#game",
+    "component": "ChronicleModal",
+    "file": "src/ui/ChronicleModal.tsx",
+    "selectorRoleOrText": "[data-testid=\"chronicle-levels-btn\"]",
+    "description": "Post-battle All 50 Levels button returning to the 50-Level Campaign grid."
   },
   "chronicle_momentum_chart": {
     "route": "/game.html#game",
     "component": "ChronicleModal",
     "file": "src/ui/ChronicleModal.tsx",
     "selectorRoleOrText": "[data-testid=\"chronicle-momentum-chart\"]",
-    "description": "AoE II style SVG Battle Momentum timeline comparing Blue Empire and Rival Keep power curves."
+    "description": "SVG Battle Momentum timeline comparing Your Host and CPU Rival power curves."
   }
 }

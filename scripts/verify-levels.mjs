@@ -565,8 +565,44 @@ console.log(
 );
 console.log('====================================================================================================');
 
+const { getAllCampaignLevels, getCampaignLevelSpec } = await import('../src/engine/campaign.ts');
+const campaignSpecs = getAllCampaignLevels();
+if (campaignSpecs.length !== 50) {
+  fail(`Expected 50 Campaign Levels, got ${campaignSpecs.length}`);
+}
+for (const cSpec of campaignSpecs) {
+  const cState = createInitialState(cSpec);
+  const cBlocked = buildBlockedGrid(
+    cState.tiles,
+    cState.buildings.filter((b) => b.kind !== 'stone_wall'),
+    cState.mapSize,
+  );
+  const cPath = findPath(cBlocked, cState.mapSize, 9.5, 11.5, ENEMY_TC_POS.x, ENEMY_TC_POS.y, 2);
+  if (cPath.length === 0) {
+    fail(`Campaign Level ${cSpec.campaignLevel} (${cSpec.mapName}) missing walkable river crossing`);
+  }
+}
+
+// Fast headless check on Campaign Level 1
+const lv1State = createInitialState(getCampaignLevelSpec(1));
+for (let tick = 0; tick < 130 * 20 && lv1State.outcome === 'playing'; tick++) {
+  if (tick % 20 === 0) {
+    cmdTrainUnit(lv1State, 'player', 'militia');
+    const army = lv1State.units.filter((u) => u.team === 'player' && u.hp > 0 && u.kind !== 'villager');
+    if (army.length >= 4) cmdAttackEnemyKeep(lv1State, 'player');
+  }
+  stepGame(lv1State, 0.05);
+}
+if (lv1State.outcome !== 'victory') {
+  fail(`Campaign Level 1 fast headless siege failed (${lv1State.outcome} at ${lv1State.timeSec.toFixed(1)}s)`);
+}
+
+console.log(
+  `Campaign Levels Verified: 50/50 CPU Rival Stages | Level 1 Fast Clear: ${lv1State.timeSec.toFixed(1)}s (Par ${lv1State.spec.parSec}s)`,
+);
+
 if (failures > 0) {
   console.error(`verify:levels FAILED with ${failures} error(s).`);
   process.exit(1);
 }
-console.log('verify:levels PASS — 30/30 Daily Sieges & Headless Commander Siege verified 100% green!');
+console.log('verify:levels PASS — 50/50 CPU Campaign Levels, 30/30 Daily Sieges & Headless Commander Sieges verified 100% green!');

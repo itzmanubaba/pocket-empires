@@ -1,37 +1,26 @@
-import { context, requestExpandedMode } from '@devvit/web/client';
-import React, { useMemo, useState } from 'react';
+import { requestExpandedMode } from '@devvit/web/client';
+import React, { useMemo } from 'react';
 import { createRoot } from 'react-dom/client';
-import { generateDailySpec } from '../engine/dailyGenerator.js';
-import { BIOMES, CIVS, DAILY_MODIFIERS, type BiomeDef } from '../types/rts.js';
-import { CivCrest, EmpireIcon, stripEmoji } from '../ui/EmpireIcons.js';
-import { useMountTask } from './hooks.js';
+import {
+  MAX_CAMPAIGN_CROWNS,
+  TOTAL_CAMPAIGN_LEVELS,
+  createEmptyCampaignProgress,
+  getCampaignLevelSpec,
+  sanitizeCampaignProgress,
+} from '../engine/campaign.js';
+import { BIOMES, CIVS, type BiomeDef } from '../types/rts.js';
+import { CivCrest, EmpireIcon } from '../ui/EmpireIcons.js';
 import { journeys } from './telemetry.js';
 
 const isLocalSplash = ['localhost', '127.0.0.1'].includes(window.location.hostname);
 if (!isLocalSplash) journeys.appReady();
 
-interface DailyPulsePayload {
-  totalPlays?: number;
-  totalWololos?: number;
-  leaderboard?: Array<{
-    username?: string;
-    score?: number;
-  }>;
-  community?: {
-    totalPlays?: number;
-    totalWololos?: number;
-  };
-}
-
-function readRedditUsername(): string | null {
+function loadCampaignProgressForSplash() {
   try {
-    const raw = context.username;
-    if (typeof raw === 'string' && raw.trim().length > 0 && raw !== 'anonymous') {
-      return raw.trim();
-    }
-    return null;
+    const raw = localStorage.getItem('empire:campaign:v1');
+    return raw ? sanitizeCampaignProgress(JSON.parse(raw)) : createEmptyCampaignProgress();
   } catch {
-    return null;
+    return createEmptyCampaignProgress();
   }
 }
 
@@ -315,57 +304,17 @@ function MiniDioramaCrest({ biome }: { biome: BiomeDef }) {
 }
 
 function Splash() {
-  const spec = useMemo(() => generateDailySpec(), []);
-  const username = useMemo(() => readRedditUsername(), []);
-  const [pulse, setPulse] = useState<{
-    totalPlays: number;
-    totalWololos: number;
-    topLeader?: string;
-    topScore?: number;
-  } | null>(null);
+  const progress = useMemo(() => loadCampaignProgressForSplash(), []);
+  const spec = useMemo(
+    () => getCampaignLevelSpec(progress.selectedLevel || progress.unlockedLevel),
+    [progress.selectedLevel, progress.unlockedLevel],
+  );
 
   const pCiv = CIVS[spec.playerCiv];
   const eCiv = CIVS[spec.enemyCiv];
   const biome = BIOMES[spec.biome];
-  const mod = DAILY_MODIFIERS[spec.modifier];
   const mins = Math.floor(spec.parSec / 60);
   const secs = String(spec.parSec % 60).padStart(2, '0');
-
-  useMountTask(() => {
-    if (!window.location.protocol.startsWith('http')) return;
-    const ctrl = new AbortController();
-    fetch('/api/empire/daily?date=' + encodeURIComponent(spec.dateKey), {
-      signal: ctrl.signal,
-    })
-      .then((res) => {
-        if (!res.ok) return null;
-        const ct = res.headers.get('content-type') ?? '';
-        if (!ct.includes('application/json')) return null;
-        return res.json() as Promise<DailyPulsePayload>;
-      })
-      .then((data) => {
-        if (!data) return;
-        const totalPlays = data.community?.totalPlays ?? data.totalPlays ?? 0;
-        const totalWololos = data.community?.totalWololos ?? data.totalWololos ?? 0;
-        const leader = data.leaderboard?.[0];
-        const topLeader =
-          leader && typeof leader.username === 'string' ? stripEmoji(leader.username) : undefined;
-        const topScore =
-          leader && typeof leader.score === 'number' && Number.isFinite(leader.score)
-            ? leader.score
-            : undefined;
-        if ((typeof totalPlays === 'number' && totalPlays > 0) || topLeader) {
-          setPulse({
-            totalPlays: typeof totalPlays === 'number' ? totalPlays : 0,
-            totalWololos: typeof totalWololos === 'number' ? totalWololos : 0,
-            topLeader,
-            topScore,
-          });
-        }
-      })
-      .catch(() => undefined);
-    return () => ctrl.abort();
-  });
 
   return (
     <div className="pe-splash">
@@ -647,25 +596,23 @@ function Splash() {
         <span className="pe-corner bl" />
         <span className="pe-corner br" />
 
-        {/* Header: Daily Siege badge + Personalized Reddit greeting */}
+        {/* Header: 50-Level CPU Campaign badge + Crown Progress */}
         <div className="pe-top-row">
           <span className="pe-badge">
-            DAILY SIEGE #{spec.puzzleNumber} · {spec.dateKey}
+            LEVEL {spec.campaignLevel ?? 1} / {TOTAL_CAMPAIGN_LEVELS} · CPU SIEGE
           </span>
-          {username && (
-            <span className="pe-liege" title={`My Liege u/${username}`}>
-              <EmpireIcon name="crown" size={12} />
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                My Liege u/{username}
-              </span>
+          <span className="pe-liege">
+            <EmpireIcon name="crown" size={12} />
+            <span>
+              {progress.totalCrowns} / {MAX_CAMPAIGN_CROWNS} Crowns
             </span>
-          )}
+          </span>
         </div>
 
         {/* Royal Crest Title */}
         <div className="pe-title-block">
           <h1 className="pe-title">POCKET EMPIRES</h1>
-          <div className="pe-subtitle">Daily 3-Minute RTS Siege</div>
+          <div className="pe-subtitle">50-Level River-Crossing RTS Siege</div>
         </div>
 
         {/* Mini Isometric Diorama Crest SVG */}
@@ -673,7 +620,7 @@ function Splash() {
           <MiniDioramaCrest biome={biome} />
         </div>
 
-        {/* Matchup, Map, Royal Decree & Par Pill */}
+        {/* Matchup, Map & Fast Par Pill */}
         <div className="pe-matchup-pill">
           <div className="pe-matchup-top">
             <span style={{ color: '#93c5fd', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
@@ -683,56 +630,33 @@ function Splash() {
             <span style={{ color: '#a89984', fontWeight: 700 }}>vs</span>
             <span style={{ color: '#fca5a5', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
               <CivCrest civ={spec.enemyCiv} size={15} />
-              <span>{eCiv.name}</span>
+              <span>
+                {spec.aiLeaderName} ({eCiv.name})
+              </span>
             </span>
           </div>
           <div className="pe-matchup-meta">
-            Map: <strong>{spec.mapName}</strong> · Decree: <em>{mod.name}</em> · Par {mins}:{secs}
+            Stage: <strong>{spec.mapName}</strong> · 3-Crown Target: <em>{mins}:{secs}</em>
           </div>
         </div>
 
         {/* Primary CTA Button */}
         <button
           type="button"
+          data-testid="splash-play-cta"
           className="pe-cta-btn"
           onClick={(e) => {
             if (!isLocalSplash) journeys.interaction('splash_play');
             requestExpandedMode(e.nativeEvent, 'game');
           }}
         >
-          <EmpireIcon name="horn" size={16} />
-          <span>SOUND THE HORN — PLAY DAILY</span>
+          <EmpireIcon name="swords" size={16} />
+          <span>BATTLE — PLAY LEVEL {spec.campaignLevel ?? 1}</span>
         </button>
 
-        {/* Live Subreddit Pulse or Gameplay Loop Tagline */}
-        <p className={`pe-pulse ${pulse ? 'pe-pulse-live' : ''}`}>
-          {pulse ? (
-            <span
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '4px',
-                maxWidth: '100%',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              <EmpireIcon name={pulse.topLeader ? 'trophy' : 'flame'} size={11} />
-              {pulse.topLeader ? (
-                <span>
-                  #1 u/{pulse.topLeader}
-                  {pulse.topScore !== undefined ? ` (${pulse.topScore.toLocaleString()})` : ''} ·{' '}
-                  {pulse.totalPlays.toLocaleString()} Played ·
-                </span>
-              ) : (
-                <span>{pulse.totalPlays.toLocaleString()} Played ·</span>
-              )}
-              <EmpireIcon name="wololo" size={11} />
-              <span>{pulse.totalWololos.toLocaleString()} Wololo</span>
-            </span>
-          ) : (
-            'Gather Wood & Gold · Train Knights & Monks · Raze the Rival Keep'
-          )}
+        {/* Fast Gameplay Loop Tagline */}
+        <p className="pe-pulse pe-pulse-live">
+          Build Army Fast · Charge Across the River · Smash 50 CPU Rival Keeps
         </p>
       </div>
     </div>

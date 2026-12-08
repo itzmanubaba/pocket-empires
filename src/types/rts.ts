@@ -250,6 +250,11 @@ export interface SkirmishSpec {
   isArchiveDaily?: boolean;
   isCustom?: boolean;
   customPrompt?: string;
+  campaignLevel?: number;
+  campaignChapter?: number;
+  isBossLevel?: boolean;
+  battleLimitSec?: number;
+  tacticalHint?: string;
 }
 
 export type FogState = 0 | 1 | 2; // 0 unexplored, 1 explored shroud, 2 currently visible
@@ -391,6 +396,8 @@ export interface GameState {
   recentTauntSec: number;
   lastEnemyTauntSec?: number;
   suddenDeathWarned?: boolean;
+  warchestTimer?: number;
+  surgeActive?: boolean;
   ghostBreach?: {
     username: string;
     timeSec: number;

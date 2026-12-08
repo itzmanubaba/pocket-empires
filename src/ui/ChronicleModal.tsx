@@ -1,937 +1,561 @@
 import React from 'react';
-import { CIVS, type GameState, type Resources } from '../types/rts.js';
-import type { CareerRankInfo } from '../engine/career.js';
-import type { EvaluatedDailyBounty } from '../engine/dailyBounties.js';
-import type { RivalChallenge } from '../engine/leaderboardModel.js';
-import { computeRaidDestruction, computeScoreSummary } from '../engine/sim.js';
-import {
-  CivCrest,
-  EmpireIcon,
-  stripEmoji,
-  type EmpireIconName,
-} from './EmpireIcons.js';
+import { TOTAL_CAMPAIGN_LEVELS } from '../engine/campaign.js';
+import { computeScoreSummary } from '../engine/sim.js';
+import { CIVS, type GameState } from '../types/rts.js';
+import { CivCrest, EmpireIcon, stripEmoji, type EmpireIconName } from './EmpireIcons.js';
 
 export interface ChronicleModalProps {
-  open: boolean;
   state: GameState;
-  streak: number;
-  rank: number | null;
-  flairText: string | null;
   epigraph: string;
-  shareCode: string | null;
-  commentStatus: 'idle' | 'posting' | 'posted' | 'copied' | 'error';
-  bounties?: EvaluatedDailyBounty[];
-  bountyBonusScore?: number;
-  rivalBanner?: RivalChallenge;
-  careerRank?: CareerRankInfo;
-  xpGained?: number;
-  plunderGained?: Resources;
-  onPostComment: () => void;
-  onCopyChronicle: () => void;
-  onOpenLeaderboard?: () => void;
-  onPlayAgain: () => void;
-  onBackToWarRoom: () => void;
+  isNewBestCrowns?: boolean;
+  isNewBestTime?: boolean;
+  totalCampaignCrowns?: number;
+  onNextLevel?: () => void;
+  onReplay: () => void;
+  onBackToLevels: () => void;
 }
 
 function formatMmSs(totalSec: number): string {
-  const s = Math.max(0, Math.floor(totalSec));
+  const s = Math.max(0, Math.round(totalSec));
   const mins = Math.floor(s / 60);
   const secs = String(s % 60).padStart(2, '0');
   return `${mins}:${secs}`;
 }
 
-function resolveStrategyIconName(strategyLabel: string): EmpireIconName {
-  const lower = strategyLabel.toLowerCase();
-  if (lower.includes('wololo') || lower.includes('monk')) return 'monk';
-  if (lower.includes('cavalry') || lower.includes('knight')) return 'knight';
-  if (lower.includes('longbow') || lower.includes('archer') || lower.includes('volley')) {
-    return 'archer';
-  }
-  if (lower.includes('trebuchet') || lower.includes('boulder')) return 'target';
-  if (lower.includes('castle')) return 'crown';
-  if (lower.includes('blitz') || lower.includes('fast')) return 'bolt';
+function strategyIconFor(label: string): EmpireIconName {
+  if (label.includes('Wololo')) return 'wololo';
+  if (label.includes('Relic')) return 'relic';
+  if (label.includes('Cavalry')) return 'knight';
+  if (label.includes('Longbow')) return 'archer';
+  if (label.includes('Siege') && label.includes('Counterweight')) return 'tower';
+  if (label.includes('Blitz')) return 'bolt';
   return 'swords';
 }
 
+function MomentumSparkline({ state }: { state: GameState }) {
+  const pts = state.timeline && state.timeline.length >= 2 ? state.timeline : null;
+  const w = 340;
+  const h = 44;
+  const padX = 6;
+  const padY = 5;
+
+  if (!pts) {
+    return (
+      <svg
+        data-testid="chronicle-momentum-chart"
+        viewBox={`0 0 ${w} ${h}`}
+        style={{ width: '100%', height: '42px', display: 'block' }}
+      >
+        <line
+          x1={padX}
+          y1={h / 2}
+          x2={w - padX}
+          y2={h / 2}
+          stroke="rgba(148,163,184,0.3)"
+          strokeDasharray="3 3"
+        />
+      </svg>
+    );
+  }
+
+  let maxVal = 10;
+  for (const p of pts) {
+    if (p.playerPower > maxVal) maxVal = p.playerPower;
+    if (p.enemyPower > maxVal) maxVal = p.enemyPower;
+  }
+
+  const toCoord = (idx: number, val: number) => {
+    const x = padX + (idx / Math.max(1, pts.length - 1)) * (w - padX * 2);
+    const y = h - padY - (Math.max(0, val) / maxVal) * (h - padY * 2);
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  };
+
+  const blueLine = pts.map((p, i) => toCoord(i, p.playerPower)).join(' ');
+  const redLine = pts.map((p, i) => toCoord(i, p.enemyPower)).join(' ');
+  const blueArea = `${padX},${h - padY} ${blueLine} ${w - padX},${h - padY}`;
+
+  return (
+    <svg
+      data-testid="chronicle-momentum-chart"
+      viewBox={`0 0 ${w} ${h}`}
+      style={{ width: '100%', height: '42px', display: 'block' }}
+      aria-label="Battle Momentum over time"
+    >
+      <polygon points={blueArea} fill="rgba(59, 130, 246, 0.2)" />
+      <polyline
+        points={redLine}
+        fill="none"
+        stroke="#f87171"
+        strokeWidth="1.7"
+        strokeDasharray="3.5 2.5"
+        strokeLinecap="round"
+      />
+      <polyline
+        points={blueLine}
+        fill="none"
+        stroke="#60a5fa"
+        strokeWidth="2.1"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
 const CHRONICLE_CSS = `
-@keyframes pe-modal-fade-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-@keyframes pe-card-rise {
-  from { opacity: 0; transform: translateY(12px) scale(0.97); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
-}
-@keyframes pe-crown-pop {
-  0% { opacity: 0; transform: translateY(-14px) scale(0.45) rotate(-10deg); }
-  68% { opacity: 1; transform: translateY(2px) scale(1.16) rotate(3deg); }
-  100% { opacity: 1; transform: translateY(0) scale(1) rotate(0deg); }
-}
 .pe-chronicle-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 80;
+  z-index: 65;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 12px;
-  background: radial-gradient(
-    circle at 50% 38%,
-    rgba(16, 24, 36, 0.24) 0%,
-    rgba(8, 12, 18, 0.52) 100%
-  );
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  animation: pe-modal-fade-in 0.18s ease-out;
+  background: rgba(6, 10, 16, 0.62);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   color: #f8fafc;
   user-select: none;
-  -webkit-font-smoothing: antialiased;
 }
 .pe-chronicle-backdrop *, .pe-chronicle-backdrop *::before, .pe-chronicle-backdrop *::after {
   box-sizing: border-box;
 }
+.pe-chronicle-card {
+  width: 100%;
+  max-width: 420px;
+  max-height: calc(100dvh - 20px);
+  overflow-y: auto;
+  padding: 15px 16px;
+  border-radius: 20px;
+  background: rgba(13, 19, 29, 0.9);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1.5px solid rgba(245, 168, 36, 0.55);
+  box-shadow:
+    0 24px 60px rgba(0, 0, 0, 0.68),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
 .pe-chronicle-serif {
-  font-family: 'Cinzel', 'Palatino Linotype', 'Book Antiqua', 'Georgia', serif;
-  letter-spacing: 0.04em;
+  font-family: 'Cinzel', 'Palatino Linotype', 'Book Antiqua', Georgia, serif;
+  letter-spacing: 0.05em;
 }
 .pe-chronicle-tabular {
   font-variant-numeric: tabular-nums;
 }
-.pe-chronicle-card {
-  width: 100%;
-  max-width: 450px;
-  max-height: calc(100dvh - 20px);
-  overflow-y: auto;
-  border-radius: 20px;
-  background: rgba(14, 20, 30, 0.72);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  box-shadow:
-    0 24px 60px rgba(0, 0, 0, 0.54),
-    inset 0 1px 0 rgba(255, 255, 255, 0.2);
-  padding: 12px 14px 12px;
+.pe-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+.pe-stat-box {
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.11);
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  animation: pe-card-rise 0.22s cubic-bezier(0.2, 0.9, 0.3, 1);
+  gap: 3px;
 }
-.pe-crown-slot {
-  width: 38px;
-  height: 38px;
-  border-radius: 50%;
+.pe-stat-label {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(203, 213, 225, 0.72);
+}
+.pe-primary-next-btn {
+  width: 100%;
+  cursor: pointer;
+  padding: 12px 16px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #f59e0b 0%, #d97706 55%, #b45309 100%);
+  border: 1.5px solid #fef08a;
+  color: #fffbeb;
+  text-shadow: 0 1px 3px rgba(20, 10, 2, 0.8);
+  font-size: 13.5px;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  box-shadow:
+    0 10px 24px rgba(245, 158, 11, 0.34),
+    0 3px 0 #78350f;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  gap: 8px;
 }
-.pe-crown-slot-earned {
-  background: radial-gradient(circle, rgba(245, 166, 35, 0.34) 0%, rgba(24, 30, 42, 0.6) 76%);
-  border-color: rgba(253, 224, 71, 0.65);
-  box-shadow:
-    inset 0 1px 0 rgba(254, 240, 138, 0.4),
-    0 0 18px rgba(245, 166, 35, 0.32);
+.pe-primary-next-btn:hover {
+  filter: brightness(1.07);
 }
-.pe-crown-glyph-earned {
-  display: inline-block;
-  filter: drop-shadow(0 2px 6px rgba(245, 166, 35, 0.65));
-  animation: pe-crown-pop 0.42s cubic-bezier(0.2, 0.9, 0.25, 1.2) backwards;
-}
-.pe-stat-cell {
-  padding: 6px 9px;
-  border-radius: 11px;
-  background: rgba(255, 255, 255, 0.055);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  display: flex;
-  flex-direction: column;
-  gap: 1.5px;
-}
-.pe-reddit-cta {
+.pe-secondary-btn {
   width: 100%;
   cursor: pointer;
   padding: 9px 12px;
   border-radius: 999px;
-  border: 1px solid rgba(255, 168, 128, 0.65);
-  background: rgba(255, 69, 0, 0.85);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  color: #ffffff;
-  font-weight: 800;
-  font-size: 12.5px;
-  letter-spacing: 0.02em;
-  box-shadow:
-    0 8px 22px rgba(255, 69, 0, 0.28),
-    inset 0 1px 0 rgba(255, 255, 255, 0.3);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  transition: filter 0.14s ease, transform 0.08s ease;
-}
-.pe-reddit-cta:hover:not(:disabled) {
-  filter: brightness(1.08);
-}
-.pe-reddit-cta:active:not(:disabled) {
-  transform: translateY(1px);
-}
-.pe-reddit-cta:disabled {
-  opacity: 0.72;
-  cursor: default;
-}
-.pe-glass-modal-btn {
-  flex: 1;
-  cursor: pointer;
-  padding: 7.5px 10px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.18);
   background: rgba(255, 255, 255, 0.07);
-  color: #f8fafc;
-  font-weight: 700;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #f1f5f9;
   font-size: 12px;
+  font-weight: 800;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  transition: background 0.12s ease, border-color 0.12s ease, transform 0.08s ease;
+  gap: 6px;
 }
-.pe-chronicle-actions {
-  position: sticky;
-  bottom: -12px;
-  margin: 0 -14px -12px;
-  padding: 7px 14px 12px;
-  background: linear-gradient(
-    180deg,
-    rgba(14, 20, 30, 0.86) 0%,
-    rgba(14, 20, 30, 0.98) 28%
-  );
-  border-top: 1px solid rgba(255, 255, 255, 0.1);
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-.pe-glass-modal-btn:hover {
+.pe-secondary-btn:hover {
   background: rgba(255, 255, 255, 0.14);
-  border-color: rgba(253, 224, 71, 0.5);
-}
-.pe-glass-modal-btn:active {
-  transform: translateY(1px);
-}
-.pe-glass-modal-btn-gold {
-  border-color: rgba(255, 240, 190, 0.58);
-  background: rgba(245, 166, 35, 0.8);
-  color: #160f04;
-  font-weight: 800;
-}
-.pe-glass-modal-btn-gold:hover {
-  background: rgba(245, 166, 35, 0.92);
 }
 `;
 
 export function ChronicleModal({
-  open,
   state,
-  streak,
-  rank,
-  flairText,
   epigraph,
-  shareCode,
-  commentStatus,
-  bounties = [],
-  bountyBonusScore = 0,
-  rivalBanner,
-  careerRank,
-  xpGained = 0,
-  plunderGained,
-  onPostComment,
-  onCopyChronicle,
-  onOpenLeaderboard,
-  onPlayAgain,
-  onBackToWarRoom,
+  isNewBestCrowns = false,
+  isNewBestTime = false,
+  totalCampaignCrowns,
+  onNextLevel,
+  onReplay,
+  onBackToLevels,
 }: ChronicleModalProps) {
-  if (!open) return null;
-
   const summary = computeScoreSummary(state);
-  const totalScore = summary.score + bountyBonusScore;
-  const beatPar = summary.victory && summary.timeSec <= state.spec.parSec;
-  const playerCiv = CIVS[state.spec.playerCiv];
-  const enemyCiv = CIVS[state.spec.enemyCiv];
-  const isRaid = state.mode === 'raid';
-  const isArchiveDaily = Boolean(state.spec.isArchiveDaily);
-  const diff = state.spec.difficulty ?? 'standard';
-  const raidSummary = isRaid ? computeRaidDestruction(state) : null;
-  const raidDestructionPct = raidSummary ? raidSummary.destructionPct : 0;
-  const displayedCrowns = raidSummary ? raidSummary.raidStars : summary.crowns;
-
-  const rawTimeline = state.timeline && state.timeline.length >= 2
-    ? state.timeline
-    : [
-        { t: 0, playerPower: 180, enemyPower: 180 },
-        { t: Math.max(10, Math.round(summary.timeSec)), playerPower: summary.victory ? 320 : 90, enemyPower: summary.victory ? 70 : 310 },
-      ];
-  const maxPower = Math.max(
-    100,
-    ...rawTimeline.map((pt) => Math.max(pt.playerPower, pt.enemyPower)),
-  );
-  const chartW = 360;
-  const chartH = 54;
-  const toChartPoints = (pickVal: (p: (typeof rawTimeline)[number]) => number) =>
-    rawTimeline
-      .map((pt, idx) => {
-        const x = (idx / Math.max(1, rawTimeline.length - 1)) * chartW;
-        const y = chartH - 4 - (pickVal(pt) / maxPower) * (chartH - 10);
-        return `${x.toFixed(1)},${y.toFixed(1)}`;
-      })
-      .join(' ');
-  const playerLinePts = toChartPoints((p) => p.playerPower);
-  const enemyLinePts = toChartPoints((p) => p.enemyPower);
-  const playerAreaPts = `0,${chartH} ${playerLinePts} ${chartW},${chartH}`;
-
-  const completedBountyCount = bounties.filter((b) => b.completed).length;
-
-  const subtitleLabel =
-    isRaid && state.raidTargetOwner
-      ? `Citadel Raid vs u/${stripEmoji(state.raidTargetOwner)} · ${raidDestructionPct}% Destroyed`
-      : isArchiveDaily
-        ? `Archive Siege #${state.spec.puzzleNumber} · ${stripEmoji(state.spec.mapName)}`
-        : state.spec.isCustom
-          ? `Custom Siege · ${stripEmoji(state.spec.mapName)}`
-          : `Daily Siege #${state.spec.puzzleNumber} · ${stripEmoji(state.spec.mapName)}`;
-
-  const postButtonContent =
-    commentStatus === 'posting' ? (
-      <>
-        <EmpireIcon name="scroll" size={15} />
-        <span>Posting War Chronicle…</span>
-      </>
-    ) : commentStatus === 'posted' ? (
-      <>
-        <EmpireIcon name="check" size={15} />
-        <span>Posted War Chronicle to Comments!</span>
-      </>
-    ) : commentStatus === 'copied' ? (
-      <>
-        <EmpireIcon name="check" size={15} />
-        <span>Chronicle Copied — Paste in Comments!</span>
-      </>
-    ) : commentStatus === 'error' ? (
-      <>
-        <EmpireIcon name="alert" size={15} />
-        <span>Retry — Post War Chronicle to Comments</span>
-      </>
-    ) : (
-      <>
-        <EmpireIcon name="quill" size={15} />
-        <span>Post War Chronicle to Comments</span>
-      </>
-    );
+  const victory = summary.victory;
+  const level = state.spec.campaignLevel ?? state.spec.puzzleNumber ?? 1;
+  const hasNextLevel = victory && level < TOTAL_CAMPAIGN_LEVELS && Boolean(onNextLevel);
+  const pCiv = CIVS[state.spec.playerCiv];
+  const eCiv = CIVS[state.spec.enemyCiv];
 
   return (
-    <div
-      className="pe-chronicle-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Siege Chronicle"
-    >
+    <div className="pe-chronicle-backdrop" role="dialog" aria-modal="true" aria-label="Battle Result">
       <style>{CHRONICLE_CSS}</style>
 
-      <div
-        data-testid="chronicle-modal"
-        className="pe-chronicle-card"
-        style={{
-          borderColor: summary.victory
-            ? 'rgba(253, 224, 71, 0.42)'
-            : 'rgba(248, 113, 113, 0.42)',
-        }}
-      >
-        {/* 1. ANIMATED 1-3 GOLDEN CROWNS + HEADLINE */}
-        <div
-          style={{
-            textAlign: 'center',
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            gap: '4px',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
-            {[1, 2, 3].map((idx) => {
-              const earned = displayedCrowns >= idx;
-              return (
-                <div
-                  key={idx}
-                  className={`pe-crown-slot ${earned ? 'pe-crown-slot-earned' : ''}`}
-                  style={{
-                    transform: idx === 2 ? 'translateY(-3px) scale(1.06)' : undefined,
-                  }}
-                >
-                  {earned ? (
-                    <span
-                      className="pe-crown-glyph-earned"
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        animationDelay: `${(idx - 1) * 140}ms`,
-                      }}
-                    >
-                      <EmpireIcon name={isRaid ? 'star' : 'crown'} size={21} />
-                    </span>
-                  ) : (
-                    <span
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        opacity: 0.22,
-                        filter: 'grayscale(1)',
-                      }}
-                    >
-                      <EmpireIcon name={isRaid ? 'star' : 'crown'} size={21} />
-                    </span>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-
-          <div>
-            <div
-              style={{
-                fontSize: '10px',
-                fontWeight: 800,
-                textTransform: 'uppercase',
-                letterSpacing: '0.09em',
-                color: 'rgba(226, 232, 240, 0.72)',
-              }}
-            >
-              {subtitleLabel}
-            </div>
-
-            <h2
-              className="pe-chronicle-serif"
-              style={{
-                margin: '1px 0 0',
-                fontSize: 'clamp(17px, 4vw, 21px)',
-                fontWeight: 900,
-                color: summary.victory ? '#fde68a' : '#fca5a5',
-                textShadow: '0 2px 10px rgba(0, 0, 0, 0.65)',
-              }}
-            >
-              {summary.victory ? 'VICTORY — KEEP CONQUERED!' : 'DEFEAT — KEEP FALLEN'}
-            </h2>
-
-            <div
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                flexWrap: 'wrap',
-                gap: '5px',
-                fontSize: '11px',
-                color: 'rgba(226, 232, 240, 0.84)',
-                marginTop: '2px',
-              }}
-            >
-              <CivCrest civ={state.spec.playerCiv} size={13} />
-              <span>{playerCiv.name} vs</span>
-              <CivCrest civ={state.spec.enemyCiv} size={13} />
-              <span>
-                {stripEmoji(state.spec.aiLeaderName)} ({enemyCiv.name})
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {/* 2. TRANSLUCENT EPIGRAPH QUOTE */}
-        <blockquote
-          style={{
-            margin: 0,
-            padding: '6px 10px',
-            borderRadius: '10px',
-            background: 'rgba(255, 255, 255, 0.045)',
-            borderLeft: `3px solid ${summary.victory ? '#f5b942' : '#ef4444'}`,
-            borderTop: '1px solid rgba(255, 255, 255, 0.1)',
-            borderRight: '1px solid rgba(255, 255, 255, 0.1)',
-            borderBottom: '1px solid rgba(255, 255, 255, 0.1)',
-            fontSize: '11.5px',
-            lineHeight: 1.32,
-            fontStyle: 'italic',
-            color: '#f1f5f9',
-          }}
-        >
-          “{stripEmoji(epigraph)}”
-        </blockquote>
-
-        {/* 3. STATS LEDGER GRID */}
-        <div
-          className="pe-chronicle-tabular"
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-            gap: '7px',
-          }}
-        >
-          <div className="pe-stat-cell">
-            <span style={{ fontSize: '10px', textTransform: 'uppercase', color: 'rgba(203, 213, 225, 0.68)', fontWeight: 800 }}>
-              Clear Time vs Par
-            </span>
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: '6px', flexWrap: 'wrap' }}>
-              <span
+      <div data-testid="chronicle-modal" className="pe-chronicle-card">
+        {/* 1-3 Golden Crowns */}
+        <div style={{ display: 'flex', justifyContent: 'center', gap: '10px' }}>
+          {[1, 2, 3].map((idx) => {
+            const lit = idx <= summary.crowns;
+            return (
+              <div
+                key={idx}
                 style={{
-                  display: 'inline-flex',
+                  width: '36px',
+                  height: '36px',
+                  borderRadius: '999px',
+                  display: 'flex',
                   alignItems: 'center',
-                  gap: '4px',
-                  fontSize: '15.5px',
-                  fontWeight: 900,
-                  color: beatPar ? '#fde68a' : '#f8fafc',
+                  justifyContent: 'center',
+                  background: lit
+                    ? 'radial-gradient(circle, rgba(250,204,21,0.34) 0%, rgba(180,83,9,0.28) 100%)'
+                    : 'rgba(255,255,255,0.04)',
+                  border: `1.5px solid ${
+                    lit ? 'rgba(253, 224, 71, 0.85)' : 'rgba(148, 163, 184, 0.24)'
+                  }`,
+                  boxShadow: lit ? '0 0 16px rgba(250, 204, 21, 0.35)' : 'none',
+                  opacity: lit ? 1 : 0.42,
                 }}
               >
-                <EmpireIcon name="hourglass" size={14} />
-                <span>{formatMmSs(summary.timeSec)}</span>
-              </span>
-              <span style={{ fontSize: '11px', color: 'rgba(203, 213, 225, 0.72)' }}>
-                / {formatMmSs(state.spec.parSec)}
-              </span>
-            </div>
-          </div>
-
-          <div className="pe-stat-cell">
-            <span style={{ fontSize: '10px', textTransform: 'uppercase', color: 'rgba(203, 213, 225, 0.68)', fontWeight: 800 }}>
-              Royal Score
-            </span>
-            <span
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '5px',
-                fontSize: '15.5px',
-                fontWeight: 900,
-                color: '#fde68a',
-              }}
-            >
-              <EmpireIcon name="trophy" size={14} />
-              <span>{totalScore.toLocaleString()} pts</span>
-              {bountyBonusScore > 0 && (
-                <span style={{ fontSize: '10px', color: '#86efac', fontWeight: 800 }}>
-                  (+{bountyBonusScore})
-                </span>
-              )}
-            </span>
-          </div>
-
-          <div className="pe-stat-cell">
-            <span style={{ fontSize: '10px', textTransform: 'uppercase', color: 'rgba(203, 213, 225, 0.68)', fontWeight: 800 }}>
-              Strategy Earned
-            </span>
-            <span
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '5px',
-                fontSize: '12px',
-                fontWeight: 800,
-                color: '#f8fafc',
-              }}
-            >
-              <EmpireIcon name={resolveStrategyIconName(summary.strategyLabel)} size={14} />
-              <span>{stripEmoji(summary.strategyLabel)}</span>
-            </span>
-          </div>
-
-          <div className="pe-stat-cell">
-            <span style={{ fontSize: '9.5px', textTransform: 'uppercase', color: 'rgba(203, 213, 225, 0.68)', fontWeight: 800 }}>
-              {isRaid ? 'Raid Plunder' : isArchiveDaily ? 'Archive Record' : 'Streak & Rank'}
-            </span>
-            <span
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '5px',
-                fontSize: '12px',
-                fontWeight: 800,
-                color: '#fde68a',
-              }}
-            >
-              <EmpireIcon name={isRaid ? 'trophy' : isArchiveDaily ? 'crown' : 'flame'} size={13} />
-              <span>
-                {isRaid
-                  ? `${displayedCrowns}/3 Stars · ${summary.victory ? '+25 Trophies' : 'Repelled'}`
-                  : isArchiveDaily
-                    ? `${summary.crowns}/3 Crowns Saved`
-                    : `${streak}-Day · ${rank !== null ? `#${rank}` : 'Unranked'}`}
-              </span>
-            </span>
-          </div>
+                <EmpireIcon name="crown" size={18} />
+              </div>
+            );
+          })}
         </div>
 
-        {/* 3b. PSYCHOLOGICAL RIVAL GAP CALLOUT + BATTLE MOMENTUM CHART + BOUNTIES + CAREER XP */}
-        {rivalBanner && (
-          <div
-            data-testid="chronicle-rival-banner"
-            className="pe-chronicle-tabular"
-            style={{
-              padding: '6px 10px',
-              borderRadius: '11px',
-              background:
-                rivalBanner.playerRank === 1
-                  ? 'rgba(245, 166, 35, 0.16)'
-                  : 'rgba(37, 99, 235, 0.16)',
-              border:
-                rivalBanner.playerRank === 1
-                  ? '1px solid rgba(253, 224, 71, 0.45)'
-                  : '1px solid rgba(147, 197, 253, 0.35)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '1.5px',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11.5px', fontWeight: 900, color: '#fef3c7' }}>
-              <EmpireIcon name="target" size={13} />
-              <span>{stripEmoji(rivalBanner.headline)}</span>
-            </div>
-            <div style={{ fontSize: '10.5px', color: 'rgba(226, 232, 240, 0.85)', fontWeight: 600 }}>
-              {stripEmoji(rivalBanner.subline)}
-            </div>
-          </div>
-        )}
-
-        <div
-          data-testid="chronicle-momentum-chart"
-          style={{
-            padding: '5px 9px 4px',
-            borderRadius: '11px',
-            background: 'rgba(255, 255, 255, 0.045)',
-            border: '1px solid rgba(255, 255, 255, 0.12)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '3px',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '9.5px', fontWeight: 800, textTransform: 'uppercase', color: 'rgba(203, 213, 225, 0.72)' }}>
-            <span>Battle Momentum</span>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', textTransform: 'none' }}>
-              <span style={{ color: '#93c5fd' }}>Blue Empire</span>
-              <span style={{ color: '#fca5a5' }}>Rival Keep</span>
-            </span>
-          </div>
-          <svg
-            viewBox={`0 0 ${chartW} ${chartH}`}
-            preserveAspectRatio="none"
-            style={{ width: '100%', height: '36px', display: 'block' }}
-            aria-label="Battle Momentum Power Timeline"
-          >
-            <polygon points={playerAreaPts} fill="rgba(59, 130, 246, 0.22)" />
-            <polyline fill="none" stroke="#f87171" strokeWidth="1.8" strokeDasharray="4 3" points={enemyLinePts} />
-            <polyline fill="none" stroke="#60a5fa" strokeWidth="2.2" points={playerLinePts} />
-          </svg>
-        </div>
-
-        {(bounties.length > 0 || careerRank) && (
+        {/* Title & Matchup */}
+        <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', gap: '3px' }}>
           <div
             className="pe-chronicle-tabular"
             style={{
-              padding: '6px 9px',
-              borderRadius: '11px',
-              background: 'rgba(255, 255, 255, 0.045)',
-              border: '1px solid rgba(255, 255, 255, 0.12)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '5px',
+              fontSize: '10.5px',
+              fontWeight: 800,
+              letterSpacing: '0.12em',
+              textTransform: 'uppercase',
+              color: '#cbd5e1',
             }}
           >
-            {bounties.length > 0 && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '9.5px', fontWeight: 800, color: '#fde68a', textTransform: 'uppercase' }}>
-                  <span>Daily Royal Bounties</span>
-                  <span>{completedBountyCount}/{bounties.length} Cleared</span>
-                </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '5px' }}>
-                  {bounties.map((b) => (
-                    <div
-                      key={b.id}
-                      style={{
-                        padding: '3.5px 5px',
-                        borderRadius: '8px',
-                        background: b.completed ? 'rgba(16, 185, 129, 0.16)' : 'rgba(255, 255, 255, 0.04)',
-                        border: b.completed ? '1px solid rgba(52, 211, 153, 0.5)' : '1px solid rgba(255, 255, 255, 0.1)',
-                        fontSize: '9.5px',
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '3px', fontWeight: 800, color: b.completed ? '#d1fae5' : '#cbd5e1' }}>
-                        <EmpireIcon name={b.icon} size={10} />
-                        <span>{b.completed ? `+${b.bonusScore}` : `${b.current}/${b.target}`}</span>
-                      </div>
-                      <div style={{ fontWeight: 800, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', marginTop: '1px' }}>
-                        {stripEmoji(b.title)}
-                      </div>
-                      <div style={{ fontSize: '8px', color: 'rgba(203, 213, 225, 0.78)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                        {stripEmoji(b.description)}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {careerRank && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '10.5px', fontWeight: 800 }}>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#fef3c7' }}>
-                    <EmpireIcon name="medal" size={12} />
-                    <span>Lv.{careerRank.level} {careerRank.title}</span>
-                  </span>
-                  <span style={{ color: '#86efac' }}>
-                    +{xpGained} XP · {careerRank.progressPct}%
-                  </span>
-                </div>
-                <div style={{ height: '4px', width: '100%', borderRadius: '999px', background: 'rgba(255, 255, 255, 0.1)', overflow: 'hidden' }}>
-                  <div style={{ width: `${careerRank.progressPct}%`, height: '100%', background: 'linear-gradient(90deg, #f59e0b, #fde047)' }} />
-                </div>
-              </div>
-            )}
+            LEVEL {level} / {TOTAL_CAMPAIGN_LEVELS} · {state.spec.mapName}
           </div>
-        )}
 
-        {/* 4. WOLOLOS, DIFFICULTY, RELICS, CHEEKY BADGE, FLAIR & SHARE CODE PILLS */}
-        <div
-          className="pe-chronicle-tabular"
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: '6px',
-          }}
-        >
-          <span
+          <h2
+            className="pe-chronicle-serif"
+            style={{
+              margin: 0,
+              fontSize: 'clamp(18px, 4.6vw, 22px)',
+              fontWeight: 900,
+              color: victory ? '#fde047' : '#fca5a5',
+            }}
+          >
+            {victory
+              ? level === TOTAL_CAMPAIGN_LEVELS
+                ? 'CAMPAIGN CONQUERED!'
+                : 'VICTORY — KEEP RAZED!'
+              : 'DEFEAT — KEEP FALLEN'}
+          </h2>
+
+          <div
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              gap: '4px',
-              padding: '4px 10px',
-              borderRadius: '999px',
-              background: 'rgba(255, 255, 255, 0.06)',
-              border: '1px solid rgba(255, 255, 255, 0.14)',
-              fontSize: '11px',
+              justifyContent: 'center',
+              gap: '5px',
+              flexWrap: 'wrap',
+              fontSize: '11.5px',
               fontWeight: 700,
               color: '#e2e8f0',
             }}
           >
-            <EmpireIcon name="wololo" size={12} />
+            <CivCrest civ={state.spec.playerCiv} size={13} />
+            <span>{pCiv.name}</span>
+            <span style={{ opacity: 0.6 }}>vs</span>
+            <CivCrest civ={state.spec.enemyCiv} size={13} />
             <span>
-              {state.stats.wololoConversions} Wololo
-              {state.stats.wololoConversions === 1 ? '' : 's'} ·
+              {state.spec.aiLeaderName} ({eCiv.name})
             </span>
-            <EmpireIcon name="swords" size={12} />
-            <span>{state.stats.enemyUnitsSlain} Slain</span>
-          </span>
+          </div>
+        </div>
 
-          {plunderGained &&
-            plunderGained.wood + plunderGained.food + plunderGained.gold > 0 && (
+        {/* Short Battle Epigraph */}
+        {epigraph && (
+          <div
+            style={{
+              padding: '8px 11px',
+              borderRadius: '11px',
+              background: 'rgba(255, 255, 255, 0.04)',
+              border: '1px solid rgba(255, 255, 255, 0.1)',
+              fontSize: '11.5px',
+              fontStyle: 'italic',
+              lineHeight: 1.35,
+              color: '#e2e8f0',
+              textAlign: 'center',
+            }}
+          >
+            “{stripEmoji(epigraph)}”
+          </div>
+        )}
+
+        {/* 2x2 Battle Stats */}
+        <div className="pe-stat-grid pe-chronicle-tabular">
+          <div className="pe-stat-box">
+            <span className="pe-stat-label">Clear Time vs 3-Crown</span>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: '5px', flexWrap: 'wrap' }}>
+              <span style={{ fontSize: '15px', fontWeight: 900, color: '#fde68a' }}>
+                {formatMmSs(summary.timeSec)}
+              </span>
+              <span style={{ fontSize: '11px', color: 'rgba(203, 213, 225, 0.72)' }}>
+                / {formatMmSs(state.spec.parSec)}
+              </span>
+              {isNewBestTime && victory && (
+                <span
+                  style={{
+                    padding: '1px 5px',
+                    borderRadius: '999px',
+                    background: 'rgba(16, 185, 129, 0.25)',
+                    border: '1px solid rgba(52, 211, 153, 0.6)',
+                    fontSize: '9px',
+                    fontWeight: 800,
+                    color: '#a7f3d0',
+                  }}
+                >
+                  FASTEST!
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="pe-stat-box">
+            <span className="pe-stat-label">Battle Score</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+              <EmpireIcon name="trophy" size={14} />
+              <span style={{ fontSize: '15px', fontWeight: 900, color: '#fef3c7' }}>
+                {summary.score.toLocaleString()} pts
+              </span>
+            </div>
+          </div>
+
+          <div className="pe-stat-box">
+            <span className="pe-stat-label">Strategy Earned</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '5px', minWidth: 0 }}>
+              <EmpireIcon name={strategyIconFor(summary.strategyLabel)} size={13} />
+              <span
+                style={{
+                  fontSize: '12px',
+                  fontWeight: 800,
+                  color: '#f8fafc',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {summary.strategyLabel}
+              </span>
+            </div>
+          </div>
+
+          <div className="pe-stat-box">
+            <span className="pe-stat-label">Enemies Crushed</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 800 }}>
+              <span>{state.stats.enemyUnitsSlain} Slain</span>
+              <span style={{ opacity: 0.45 }}>·</span>
+              <span>{state.stats.enemyBuildingsRazed} Razed</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Battle Momentum Graph */}
+        <div
+          style={{
+            padding: '7px 10px',
+            borderRadius: '12px',
+            background: 'rgba(255, 255, 255, 0.035)',
+            border: '1px solid rgba(255, 255, 255, 0.1)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '4px',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '9.5px', fontWeight: 800 }}>
+            <span style={{ letterSpacing: '0.06em', textTransform: 'uppercase', color: 'rgba(203, 213, 225, 0.72)' }}>
+              Battle Momentum
+            </span>
+            <span style={{ display: 'inline-flex', gap: '8px' }}>
+              <span style={{ color: '#60a5fa' }}>Your Host</span>
+              <span style={{ color: '#f87171' }}>CPU Rival</span>
+            </span>
+          </div>
+          <MomentumSparkline state={state} />
+        </div>
+
+        {/* Campaign Crown Badge Row */}
+        {(isNewBestCrowns || totalCampaignCrowns !== undefined || state.stats.wololoConversions > 0) && (
+          <div
+            className="pe-chronicle-tabular"
+            style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: '6px' }}
+          >
+            {isNewBestCrowns && (
               <span
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: '4px',
-                  padding: '4px 10px',
+                  padding: '3.5px 10px',
                   borderRadius: '999px',
-                  background: 'rgba(16, 185, 129, 0.2)',
-                  border: '1px solid rgba(52, 211, 153, 0.55)',
+                  background: 'rgba(245, 158, 11, 0.22)',
+                  border: '1px solid rgba(253, 224, 71, 0.55)',
                   fontSize: '11px',
                   fontWeight: 800,
-                  color: '#d1fae5',
+                  color: '#fef3c7',
                 }}
               >
-                <EmpireIcon name="camp" size={12} />
-                <span>
-                  My Base +{plunderGained.wood}W +{plunderGained.food}F +{plunderGained.gold}G
-                </span>
+                <EmpireIcon name="crown" size={12} />
+                <span>New Crown Record!</span>
               </span>
             )}
 
-          {diff !== 'standard' && (
-            <span
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '4px',
-                padding: '4px 10px',
-                borderRadius: '999px',
-                background: 'rgba(245, 168, 36, 0.2)',
-                border: '1px solid rgba(254, 240, 138, 0.55)',
-                fontSize: '11px',
-                fontWeight: 800,
-                color: '#fef3c7',
-              }}
-            >
-              <EmpireIcon name="star" size={12} />
-              <span>{diff === 'imperial' ? 'Imperial 1.35×' : 'Veteran 1.2×'}</span>
-            </span>
-          )}
-
-          {(state.stats.relicsCaptured ?? 0) > 0 && (
-            <span
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '4px',
-                padding: '4px 10px',
-                borderRadius: '999px',
-                background: 'rgba(250, 204, 21, 0.16)',
-                border: '1px solid rgba(253, 224, 71, 0.45)',
-                fontSize: '11px',
-                fontWeight: 800,
-                color: '#fde68a',
-              }}
-            >
-              <EmpireIcon name="relic" size={12} />
-              <span>{state.stats.relicsCaptured} Relic{(state.stats.relicsCaptured ?? 0) === 1 ? '' : 's'}</span>
-            </span>
-          )}
-
-          {state.ages?.player === 2 && (
-            <span
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '5px',
-                padding: '4px 10px',
-                borderRadius: '999px',
-                background: 'rgba(245, 168, 36, 0.2)',
-                border: '1px solid rgba(254, 240, 138, 0.55)',
-                fontSize: '11px',
-                fontWeight: 800,
-                color: '#fef3c7',
-              }}
-            >
-              <EmpireIcon name="crown" size={12} />
-              <span>Castle Age II</span>
-            </span>
-          )}
-
-          {state.stats.cheekyWololo && (
-            <span
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '5px',
-                padding: '4px 10px',
-                borderRadius: '999px',
-                background: 'rgba(245, 166, 35, 0.22)',
-                border: '1px solid rgba(253, 224, 71, 0.55)',
-                fontSize: '11px',
-                fontWeight: 800,
-                color: '#fde68a',
-              }}
-            >
-              <EmpireIcon name="horn" size={12} />
-              <span>Cheeky Wololo!</span>
-            </span>
-          )}
-
-          {flairText && (
-            <span
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '5px',
-                padding: '4px 10px',
-                borderRadius: '999px',
-                background: 'rgba(37, 99, 235, 0.28)',
-                border: '1px solid rgba(96, 165, 250, 0.55)',
-                fontSize: '11px',
-                fontWeight: 800,
-                color: '#dbeafe',
-              }}
-            >
-              <EmpireIcon name="medal" size={12} />
-              <span>Flair Unlocked: {stripEmoji(flairText)}</span>
-            </span>
-          )}
-
-          {shareCode && (
-            <span
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '5px',
-                padding: '4px 9px',
-                borderRadius: '999px',
-                background: 'rgba(255, 255, 255, 0.05)',
-                border: '1px solid rgba(255, 255, 255, 0.14)',
-                fontSize: '10.5px',
-                fontWeight: 700,
-                color: '#cbd5e1',
-              }}
-            >
-              <EmpireIcon name="key" size={12} />
-              <span>{shareCode}</span>
-            </span>
-          )}
-        </div>
-
-        {/* 5. 1-TAP SHARE + COPY + NAVIGATION */}
-        <div className="pe-chronicle-actions">
-          <button
-            type="button"
-            data-testid="chronicle-post-btn"
-            className="pe-reddit-cta"
-            disabled={commentStatus === 'posting' || commentStatus === 'posted'}
-            onClick={onPostComment}
-          >
-            {postButtonContent}
-          </button>
-
-          <button
-            type="button"
-            className="pe-glass-modal-btn"
-            style={{ width: '100%', flex: 'none' }}
-            onClick={onCopyChronicle}
-          >
-            {commentStatus === 'copied' ? (
-              <>
-                <EmpireIcon name="check" size={13} />
-                <span>Chronicle Copied!</span>
-              </>
-            ) : (
-              <>
-                <EmpireIcon name="copy" size={13} />
-                <span>Copy Chronicle</span>
-              </>
+            {totalCampaignCrowns !== undefined && (
+              <span
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  padding: '3.5px 10px',
+                  borderRadius: '999px',
+                  background: 'rgba(255, 255, 255, 0.06)',
+                  border: '1px solid rgba(255, 255, 255, 0.15)',
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  color: '#e2e8f0',
+                }}
+              >
+                <EmpireIcon name="crown" size={12} />
+                <span>Campaign Crowns: {totalCampaignCrowns} / 150</span>
+              </span>
             )}
-          </button>
 
-          <div style={{ display: 'flex', gap: '7px' }}>
-            <button
-              type="button"
-              className="pe-glass-modal-btn pe-glass-modal-btn-gold"
-              onClick={onPlayAgain}
-            >
-              <EmpireIcon name="swords" size={14} />
-              <span>Siege Again</span>
-            </button>
-            {onOpenLeaderboard && (
+            {state.stats.wololoConversions > 0 && (
+              <span
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  padding: '3.5px 10px',
+                  borderRadius: '999px',
+                  background: 'rgba(250, 204, 21, 0.14)',
+                  border: '1px solid rgba(253, 224, 71, 0.45)',
+                  fontSize: '11px',
+                  fontWeight: 800,
+                  color: '#fef08a',
+                }}
+              >
+                <EmpireIcon name="wololo" size={12} />
+                <span>
+                  {state.stats.wololoConversions} Wololo
+                  {state.stats.wololoConversions === 1 ? '' : 's'}!
+                </span>
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* Clean Arcade CTAs: Next Level / Retry / All 50 Levels */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '7px', marginTop: '2px' }}>
+          {hasNextLevel ? (
+            <>
               <button
                 type="button"
-                data-testid="chronicle-leaderboard-btn"
-                className="pe-glass-modal-btn"
-                onClick={onOpenLeaderboard}
+                data-testid="chronicle-next-level-btn"
+                className="pe-primary-next-btn pe-chronicle-tabular"
+                onClick={onNextLevel}
               >
-                <EmpireIcon name="trophy" size={14} />
-                <span>Ranks</span>
+                <EmpireIcon name="swords" size={16} />
+                <span>NEXT LEVEL — LEVEL {level + 1}</span>
               </button>
-            )}
-            <button
-              type="button"
-              className="pe-glass-modal-btn"
-              onClick={onBackToWarRoom}
-            >
-              <EmpireIcon name="keep" size={14} />
-              <span>Home</span>
-            </button>
-          </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '7px' }}>
+                <button
+                  type="button"
+                  data-testid="chronicle-replay-btn"
+                  className="pe-secondary-btn pe-chronicle-tabular"
+                  onClick={onReplay}
+                >
+                  <EmpireIcon name="swords" size={13} />
+                  <span>Replay Lv.{level}</span>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="chronicle-levels-btn"
+                  className="pe-secondary-btn"
+                  onClick={onBackToLevels}
+                >
+                  <EmpireIcon name="camp" size={13} />
+                  <span>All 50 Levels</span>
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                data-testid="chronicle-retry-btn"
+                className="pe-primary-next-btn pe-chronicle-tabular"
+                onClick={onReplay}
+              >
+                <EmpireIcon name="swords" size={16} />
+                <span>{victory ? `REPLAY LEVEL ${level}` : `RETRY LEVEL ${level}`}</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="chronicle-levels-btn"
+                className="pe-secondary-btn"
+                onClick={onBackToLevels}
+              >
+                <EmpireIcon name="camp" size={13} />
+                <span>All 50 Levels</span>
+              </button>
+            </>
+          )}
         </div>
       </div>
     </div>

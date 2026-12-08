@@ -1564,3 +1564,112 @@ describe('Phase 2 & Phase 3 Pocket Ritual, Procedural Coherence, Save Migration 
     assert.equal(raid.outcome, 'victory');
   });
 });
+
+describe('50-Level Offline CPU Siege Campaign & Fast River-Crossing Tempo', async () => {
+  const {
+    CAMPAIGN_CHAPTERS,
+    MAX_CAMPAIGN_CROWNS,
+    TOTAL_CAMPAIGN_LEVELS,
+    createEmptyCampaignProgress,
+    getAllCampaignLevels,
+    getCampaignLevelSpec,
+    recordCampaignResult,
+    sanitizeCampaignProgress,
+  } = await import('../src/engine/campaign.ts');
+
+  test('all 50 CPU Campaign levels have unique names, thematic pairings, and unbroken river crossings', () => {
+    assert.equal(TOTAL_CAMPAIGN_LEVELS, 50);
+    assert.equal(MAX_CAMPAIGN_CROWNS, 150);
+    assert.equal(CAMPAIGN_CHAPTERS.length, 5);
+
+    const levels = getAllCampaignLevels();
+    assert.equal(levels.length, 50);
+
+    const names = new Set<string>();
+    const allowedPersonas: Record<string, string[]> = {
+      britons: ['longbow_earl'],
+      franks: ['knight_baron'],
+      byzantines: ['monk_abbot', 'longbow_earl'],
+      vikings: ['viking_jarl'],
+      teutons: ['knight_baron', 'monk_abbot'],
+      mongols: ['knight_baron', 'longbow_earl'],
+    };
+
+    for (let i = 0; i < levels.length; i++) {
+      const spec = levels[i];
+      const lv = i + 1;
+      assert.equal(spec.campaignLevel, lv);
+      assert.notEqual(spec.playerCiv, spec.enemyCiv, `Level ${lv} must have distinct Civs`);
+      assert.ok(!names.has(spec.mapName), `Duplicate mapName "${spec.mapName}" on Level ${lv}`);
+      names.add(spec.mapName);
+      assert.ok(allowedPersonas[spec.enemyCiv].includes(spec.aiPersona));
+      assert.notEqual(`${spec.biome}:${spec.chokepointStyle}`, 'black_forest:open_steppe');
+      assert.notEqual(`${spec.biome}:${spec.chokepointStyle}`, 'oasis:canyon_pass');
+      assert.equal(spec.isBossLevel, lv % 5 === 0);
+      assert.ok(spec.parSec >= 60 && spec.parSec <= 120);
+
+      // Verify every single one of the 50 levels has a walkable river crossing between Keeps!
+      const st = createInitialState(spec);
+      const wallFree = buildBlockedGrid(
+        st.tiles,
+        st.buildings.filter((b) => b.kind !== 'stone_wall'),
+        st.mapSize,
+      );
+      const path = findPath(wallFree, st.mapSize, 9.5, 11.5, 5, 2, 2);
+      assert.ok(path.length > 0, `Level ${lv} (${spec.mapName}) missing walkable river crossing`);
+    }
+  });
+
+  test('offline CampaignProgress unlocks Levels 1..50 sequentially and tracks 0..150 Crowns', () => {
+    let prog = createEmptyCampaignProgress();
+    assert.equal(prog.unlockedLevel, 1);
+    assert.equal(prog.totalCrowns, 0);
+
+    // Defeat on Level 1 does not unlock Level 2
+    prog = recordCampaignResult(prog, 1, false, 0, 90, 350).nextProgress;
+    assert.equal(prog.unlockedLevel, 1);
+    assert.equal(prog.totalCrowns, 0);
+
+    // 2-Crown victory on Level 1 unlocks Level 2 and selects Level 2
+    const win1 = recordCampaignResult(prog, 1, true, 2, 74, 3100);
+    prog = win1.nextProgress;
+    assert.equal(prog.unlockedLevel, 2);
+    assert.equal(prog.selectedLevel, 2);
+    assert.equal(prog.totalCrowns, 2);
+    assert.equal(win1.newlyUnlockedLevel, 2);
+
+    // Faster 3-Crown replay of Level 1 upgrades totalCrowns from 2 -> 3 without double-counting
+    const replay1 = recordCampaignResult(prog, 1, true, 3, 49, 4450);
+    prog = replay1.nextProgress;
+    assert.equal(prog.totalCrowns, 3);
+    assert.equal(prog.levels[1]?.bestTimeSec, 49);
+    assert.equal(replay1.isNewBestCrowns, true);
+    assert.equal(replay1.isNewBestTime, true);
+
+    // Round-trip sanitizeCampaignProgress preserves state and clamps corrupt payloads
+    const restored = sanitizeCampaignProgress(JSON.parse(JSON.stringify(prog)));
+    assert.deepEqual(restored, prog);
+  });
+
+  test('fast Campaign Siege spawns Forward War Camp, ticks 2x Warchest Surge, and trains rapidly', () => {
+    const st = createInitialState(getCampaignLevelSpec(1));
+    assert.ok(st.buildings.some((b) => b.team === 'player' && b.kind === 'barracks' && b.built));
+    assert.ok(st.buildings.some((b) => b.team === 'player' && b.kind === 'homestead' && b.built));
+    assert.ok(st.buildings.some((b) => b.team === 'player' && b.kind === 'watchtower' && b.built));
+    assert.ok(st.resources.player.wood >= 240 && st.resources.player.food >= 240);
+
+    // Queue a Swordsman at 0:00 from the pre-built Barracks — finishes in < 4.5s thanks to 2.6x Campaign train speed!
+    assert.equal(cmdTrainUnit(st, 'player', 'militia'), true);
+    const militiaBefore = st.units.filter((u) => u.team === 'player' && u.kind === 'militia').length;
+    for (let i = 0; i < 95; i++) {
+      stepGame(st, 0.05);
+    }
+    const militiaAfter = st.units.filter((u) => u.team === 'player' && u.kind === 'militia').length;
+    assert.equal(militiaAfter, militiaBefore + 1, 'Expected fast Swordsman spawn in < 4.75s');
+
+    // Entering the final 45s activates 2x WARCHEST SURGE
+    st.timeSec = (st.spec.battleLimitSec ?? 135) - 44.9;
+    stepGame(st, 0.05);
+    assert.equal(st.surgeActive, true);
+  });
+});

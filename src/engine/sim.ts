@@ -639,9 +639,16 @@ function createBlankMatchStats(): GameState['stats'] {
 export function createInitialState(spec: SkirmishSpec): GameState {
   const tiles = buildMapTiles(spec);
   const fog = new Array<FogState>(MAP_SIZE * MAP_SIZE).fill(0);
-  const goldStart = 65 + (spec.startingGoldBonus ?? 0);
+  const campaignLv = spec.campaignLevel;
+  const goldStart = (campaignLv ? 165 : 65) + (spec.startingGoldBonus ?? 0);
   const isImperial = spec.difficulty === 'imperial';
-  const initialWaveSec = isImperial ? 54 : spec.difficulty === 'veteran' ? 66 : 84;
+  const initialWaveSec = campaignLv
+    ? Math.max(11, Math.round(25 - campaignLv * 0.28))
+    : isImperial
+      ? 54
+      : spec.difficulty === 'veteran'
+        ? 66
+        : 84;
 
   const state: GameState = {
     spec,
@@ -656,12 +663,20 @@ export function createInitialState(spec: SkirmishSpec): GameState {
     outcome: 'playing',
     nextId: 1,
     resources: {
-      player: { wood: 125, food: 115, gold: goldStart },
-      enemy: {
-        wood: 125 + (isImperial ? 45 : 0),
-        food: 115 + (isImperial ? 45 : 0),
-        gold: goldStart + (isImperial ? 35 : 0),
-      },
+      player: campaignLv
+        ? { wood: 240, food: 240, gold: goldStart }
+        : { wood: 125, food: 115, gold: goldStart },
+      enemy: campaignLv
+        ? {
+            wood: 135 + campaignLv * 2,
+            food: 130 + campaignLv * 2,
+            gold: 80 + campaignLv * 2 + (spec.startingGoldBonus ?? 0),
+          }
+        : {
+            wood: 125 + (isImperial ? 45 : 0),
+            food: 115 + (isImperial ? 45 : 0),
+            gold: goldStart + (isImperial ? 35 : 0),
+          },
     },
     buildings: [],
     units: [],
@@ -679,25 +694,140 @@ export function createInitialState(spec: SkirmishSpec): GameState {
     recentTauntSec: -30,
     lastEnemyTauntSec: -40,
     suddenDeathWarned: false,
+    warchestTimer: 1.0,
+    surgeActive: false,
     ghostBreach: null,
   };
 
   // Town Centers
   spawnBuilding(state, 'player', 'town_center', PLAYER_TC_POS.x, PLAYER_TC_POS.y, true);
-  spawnBuilding(state, 'enemy', 'town_center', ENEMY_TC_POS.x, ENEMY_TC_POS.y, true);
+  const enemyTc = spawnBuilding(state, 'enemy', 'town_center', ENEMY_TC_POS.x, ENEMY_TC_POS.y, true);
+
+  if (campaignLv) {
+    // Scale Rival Keep HP smoothly from 640 HP (Level 1) up to 1000 HP (Level 14+) and 1160 HP on Imperial Bosses
+    if (campaignLv < 14) {
+      const scaledHp = Math.round(640 + (campaignLv - 1) * 28);
+      enemyTc.maxHp = scaledHp;
+      enemyTc.hp = scaledHp;
+    } else if (campaignLv >= 45 && spec.isBossLevel) {
+      enemyTc.maxHp = 1160;
+      enemyTc.hp = 1160;
+    }
+
+    const placeSafeCampaignBuilding = (
+      team: Team,
+      kind: BuildingKind,
+      candidates: ReadonlyArray<readonly [number, number]>,
+    ) => {
+      for (const [cx, cy] of candidates) {
+        const prevTiles = state.tiles.map((t) => ({ ...t }));
+        const placed = placeBlueprintBuilding(state, team, kind, cx, cy);
+        if (!placed) continue;
+        const testBlocked = buildBlockedGrid(
+          state.tiles,
+          state.buildings.filter((b) => b.kind !== 'stone_wall'),
+          state.mapSize,
+        );
+        if (
+          findPath(testBlocked, state.mapSize, 9.5, 11.5, ENEMY_TC_POS.x, ENEMY_TC_POS.y, 2)
+            .length > 0
+        ) {
+          return placed;
+        }
+        state.buildings = state.buildings.filter((b) => b.id !== placed.id);
+        state.tiles = prevTiles;
+      }
+      return null;
+    };
+
+    // Player Forward War Camp: Homestead + Barracks + River Guard Watchtower ready at 0:00!
+    placeSafeCampaignBuilding('player', 'homestead', [
+      [11, 13],
+      [11, 14],
+      [8, 13],
+    ]);
+    placeSafeCampaignBuilding('player', 'barracks', [
+      [8, 12],
+      [11, 12],
+      [8, 13],
+    ]);
+    placeSafeCampaignBuilding('player', 'watchtower', [
+      [11, 11],
+      [8, 11],
+      [11, 10],
+      [8, 10],
+    ]);
+
+    // CPU Rival Citadel across the river: Homestead + Persona Military Camp + Escalating Guard Towers & Boss Walls
+    placeSafeCampaignBuilding('enemy', 'homestead', [
+      [4, 2],
+      [7, 2],
+      [4, 1],
+    ]);
+    const enemyPrimaryBld: BuildingKind =
+      spec.aiPersona === 'longbow_earl'
+        ? 'archery_range'
+        : spec.aiPersona === 'knight_baron'
+          ? 'stable'
+          : 'barracks';
+    placeSafeCampaignBuilding('enemy', enemyPrimaryBld, [
+      [7, 3],
+      [7, 2],
+      [3, 3],
+    ]);
+    if (spec.aiPersona === 'monk_abbot' && campaignLv >= 18) {
+      placeSafeCampaignBuilding('enemy', 'monastery', [
+        [4, 3],
+        [3, 3],
+        [8, 3],
+      ]);
+    }
+
+    if (campaignLv >= 21) {
+      // Clash-Royale Twin Flanking Guard Towers overlooking the river crossings
+      placeSafeCampaignBuilding('enemy', 'watchtower', [
+        [4, 5],
+        [3, 5],
+        [3, 4],
+      ]);
+      placeSafeCampaignBuilding('enemy', 'watchtower', [
+        [7, 5],
+        [8, 4],
+        [7, 4],
+      ]);
+    } else {
+      placeSafeCampaignBuilding('enemy', 'watchtower', [
+        [6, 5],
+        [5, 5],
+        [7, 4],
+      ]);
+    }
+
+    if (spec.isBossLevel) {
+      placeBlueprintBuilding(state, 'enemy', 'stone_wall', 5, 4);
+      placeBlueprintBuilding(state, 'enemy', 'stone_wall', 6, 4);
+    }
+  }
+
   state.initialEnemyBuildingCount = state.buildings.filter(
     (b) => b.team === 'enemy' && b.hp > 0,
   ).length;
 
-  // Player starting villagers: 1 on Wood, 1 on Berries, 1 Idle next to Gold for tactile first order!
+  // Player starting villagers: 1 on Wood, 1 on Berries, 1 on Gold in Campaign (or ready next to Gold in Daily)
   const pv1 = spawnUnit(state, 'player', 'villager', 8.5, 13.5);
   pv1.order = { type: 'gather', tileX: 6, tileY: 13, resource: 'wood' };
   const pv2 = spawnUnit(state, 'player', 'villager', 11.5, 12.5);
   pv2.order = { type: 'gather', tileX: 12, tileY: 11, resource: 'food' };
-  spawnUnit(state, 'player', 'villager', 8.5, 11.6); // Ready near Gold (7, 11)
+  const pv3 = spawnUnit(state, 'player', 'villager', 8.5, 11.6);
+  if (campaignLv) {
+    pv3.order = { type: 'gather', tileX: 7, tileY: 11, resource: 'gold' };
+  }
   spawnUnit(state, 'player', 'scout', 9.5, 10.6);
+  if (campaignLv) {
+    spawnUnit(state, 'player', 'militia', 10.3, 10.6);
+  }
 
-  // Enemy starting villagers + scout
+  // Enemy starting villagers + scout (+ Boss honour guard on Boss levels)
   const ev1 = spawnUnit(state, 'enemy', 'villager', 7.5, 2.5);
   ev1.order = { type: 'gather', tileX: 9, tileY: 2, resource: 'wood' };
   const ev2 = spawnUnit(state, 'enemy', 'villager', 4.5, 3.5);
@@ -705,6 +835,15 @@ export function createInitialState(spec: SkirmishSpec): GameState {
   const ev3 = spawnUnit(state, 'enemy', 'villager', 7.5, 4.2);
   ev3.order = { type: 'gather', tileX: 8, tileY: 4, resource: 'gold' };
   spawnUnit(state, 'enemy', 'scout', 6.5, 5.2);
+  if (campaignLv && spec.isBossLevel) {
+    const bossGuardKind: UnitKind =
+      spec.aiPersona === 'longbow_earl'
+        ? 'archer'
+        : spec.aiPersona === 'knight_baron' && campaignLv >= 15
+          ? 'knight'
+          : 'militia';
+    spawnUnit(state, 'enemy', bossGuardKind, 5.6, 4.6);
+  }
 
   // Spawn symmetric wild fauna & contested Sacred Relics
   spawnSymmetricWildHorses(state);
@@ -2117,10 +2256,43 @@ function stepEnemyAI(state: GameState) {
   if (!tc) return;
 
   const diff = state.spec.difficulty ?? 'standard';
-  const villagerCap = diff === 'imperial' ? 7 : diff === 'veteran' ? 6 : 4;
-  const militaryCap = diff === 'imperial' ? 13 : diff === 'veteran' ? 10 : 7;
-  const ageUpSec = diff === 'imperial' ? 68 : diff === 'veteran' ? 85 : 155;
-  const waveInterval = diff === 'imperial' ? 31 : diff === 'veteran' ? 37 : 48;
+  const campaignLv = state.spec.campaignLevel;
+  const villagerCap = campaignLv
+    ? campaignLv >= 35
+      ? 6
+      : campaignLv >= 16
+        ? 5
+        : 4
+    : diff === 'imperial'
+      ? 7
+      : diff === 'veteran'
+        ? 6
+        : 4;
+  const militaryCap = campaignLv
+    ? Math.min(13, 4 + Math.floor(campaignLv / 6))
+    : diff === 'imperial'
+      ? 13
+      : diff === 'veteran'
+        ? 10
+        : 7;
+  const ageUpSec = campaignLv
+    ? campaignLv >= 41
+      ? 58
+      : campaignLv >= 31
+        ? 68
+        : 999
+    : diff === 'imperial'
+      ? 68
+      : diff === 'veteran'
+        ? 85
+        : 155;
+  const waveInterval = campaignLv
+    ? Math.max(14, Math.round(25 - campaignLv * 0.22))
+    : diff === 'imperial'
+      ? 31
+      : diff === 'veteran'
+        ? 37
+        : 48;
 
   const villagers = enemyUnits.filter((u) => u.kind === 'villager');
   const military = enemyUnits.filter((u) => u.kind !== 'villager');
@@ -2318,7 +2490,13 @@ function stepEnemyAI(state: GameState) {
 
   if (state.enemyWaveTimer <= 0 && military.length >= 3) {
     state.enemyWaveTimer = waveInterval;
-    const waveSize = diff === 'imperial' ? 6 : diff === 'veteran' ? 5 : 3;
+    const waveSize = campaignLv
+      ? Math.min(6, 3 + Math.floor(campaignLv / 15))
+      : diff === 'imperial'
+        ? 6
+        : diff === 'veteran'
+          ? 5
+          : 3;
     const raiders = military
       .filter((m) => !state.relics?.some((r) => r.carrierUnitId === m.id))
       .slice(0, Math.min(waveSize, military.length));
@@ -3015,8 +3193,52 @@ export function stepGame(state: GameState, dt: number) {
   );
   const blockedForTeam = (team: Team) => (team === 'player' ? blockedForPlayer : blockedForEnemy);
 
+  // Continuous Royal Warchest Supply (Elixir-style flow + 2x Surge in final 45s for Campaign Levels)
+  if (state.spec.campaignLevel && state.mode === 'skirmish') {
+    const campLv = state.spec.campaignLevel;
+    const limitSec = state.spec.battleLimitSec ?? 150;
+    if (!state.surgeActive && state.timeSec >= limitSec - 45) {
+      state.surgeActive = true;
+      const pTc = state.buildings.find((b) => b.team === 'player' && b.kind === 'town_center');
+      addCallout(
+        state,
+        pTc ? pTc.tileX + 1 : 9.5,
+        pTc ? pTc.tileY + 0.3 : 11.5,
+        '2x WARCHEST SURGE — CHARGE!',
+        '#fde047',
+        2.6,
+      );
+      emitSound(state, 'war_horn');
+    }
+    state.warchestTimer = (state.warchestTimer ?? 1.0) - dt;
+    if (state.warchestTimer <= 0) {
+      state.warchestTimer += 1.0;
+      if (state.warchestTimer <= 0) state.warchestTimer = 1.0;
+      const pMult = state.surgeActive ? 2 : 1;
+      const pWood = 6 * pMult;
+      const pFood = 7 * pMult;
+      const pGold = 5 * pMult;
+      state.resources.player.wood += pWood;
+      state.resources.player.food += pFood;
+      state.resources.player.gold += pGold;
+      state.stats.woodGathered += pWood;
+      state.stats.foodGathered += pFood;
+      state.stats.goldGathered += pGold;
+
+      const eMult = state.surgeActive && campLv >= 31 ? 2 : 1;
+      const eWood = Math.round((2 + campLv * 0.1) * eMult);
+      const eFood = Math.round((2.4 + campLv * 0.11) * eMult);
+      const eGold = Math.round((1.5 + campLv * 0.09) * eMult);
+      state.resources.enemy.wood += eWood;
+      state.resources.enemy.food += eFood;
+      state.resources.enemy.gold += eGold;
+    }
+  }
+
   // 1. Update buildings: self-assembly progress, farms, training queues, tower/TC arrows
-  const buildSpeedMult = state.spec.modifier === 'timber_boom' ? 1.35 : 1.0;
+  const buildSpeedMult =
+    (state.spec.modifier === 'timber_boom' ? 1.35 : 1.0) * (state.spec.campaignLevel ? 2.8 : 1.0);
+  const trainSpeedMult = state.spec.campaignLevel ? 2.6 : 1.0;
   for (const b of state.buildings) {
     if (b.hp <= 0) continue;
     if (!b.built) {
@@ -3067,7 +3289,7 @@ export function stepGame(state: GameState, dt: number) {
     // Production queue
     if (b.queue.length > 0) {
       const head = b.queue[0];
-      head.remainingSec -= dt;
+      head.remainingSec -= dt * trainSpeedMult;
       if (head.remainingSec <= 0) {
         b.queue.shift();
         const spawnSpot = findPath(
@@ -3116,6 +3338,13 @@ export function stepGame(state: GameState, dt: number) {
                 type: 'move',
                 tx: b.rallyX,
                 ty: b.rallyY,
+                attackMove: head.unit !== 'monk',
+              };
+            } else if (state.spec.campaignLevel) {
+              u.order = {
+                type: 'move',
+                tx: Math.max(2.5, Math.min(state.mapSize - 2.5, b.tileX + b.size / 2)),
+                ty: Math.min(10.2, Math.max(8.8, b.tileY - 0.9)),
                 attackMove: head.unit !== 'monk',
               };
             }
@@ -3366,10 +3595,18 @@ export function stepGame(state: GameState, dt: number) {
           site.built = true;
           site.hp = site.maxHp;
           if (site.kind === 'farm') site.attackTimer = 2.5;
-          u.order =
-            site.kind === 'farm' && u.kind === 'villager'
-              ? { type: 'farm', buildingId: site.id }
+          if (site.kind === 'farm' && u.kind === 'villager') {
+            u.order = { type: 'farm', buildingId: site.id };
+          } else if (state.spec.campaignLevel && u.kind === 'villager' && site.team === 'player') {
+            const nearRes =
+              findNearestResourceTile(state, 'wood', u.x, u.y, 7, 'player') ??
+              findNearestResourceTile(state, 'gold', u.x, u.y, 7, 'player');
+            u.order = nearRes
+              ? { type: 'gather', tileX: nearRes.x, tileY: nearRes.y, resource: state.tiles[nearRes.y * state.mapSize + nearRes.x]?.kind === 'gold' ? 'gold' : 'wood' }
               : { type: 'idle' };
+          } else {
+            u.order = { type: 'idle' };
+          }
           if (site.team === 'player') {
             state.stats.buildingsBuilt++;
             emitSound(state, 'build_done');
@@ -3857,20 +4094,27 @@ export function stepGame(state: GameState, dt: number) {
     recordTimelinePoint(state);
     emitSound(state, state.outcome === 'victory' ? 'victory' : 'defeat');
   } else if (state.outcome === 'playing' && state.mode === 'skirmish') {
-    if (!state.suddenDeathWarned && state.timeSec >= SUDDEN_DEATH_SEC - 30) {
+    const matchLimitSec = state.spec.battleLimitSec ?? SUDDEN_DEATH_SEC;
+    if (!state.suddenDeathWarned && state.timeSec >= matchLimitSec - 25) {
       state.suddenDeathWarned = true;
       const pTc = state.buildings.find((b) => b.team === 'player' && b.kind === 'town_center');
       addCallout(
         state,
         pTc ? pTc.tileX + 1 : 9.5,
         pTc ? pTc.tileY + 0.4 : 12,
-        'FINAL 30s — Relic & Keep Tiebreak!',
+        'FINAL 25s — Tower & Keep Tiebreak!',
         '#fde047',
-        2.6,
+        2.4,
       );
       emitSound(state, 'war_horn');
     }
-    if (state.timeSec >= SUDDEN_DEATH_SEC) {
+    if (state.timeSec >= matchLimitSec) {
+      const pTowers = state.buildings.filter(
+        (b) => b.team === 'player' && b.hp > 0 && b.kind === 'watchtower',
+      ).length;
+      const eTowers = state.buildings.filter(
+        (b) => b.team === 'enemy' && b.hp > 0 && b.kind === 'watchtower',
+      ).length;
       const pRelics = state.relics?.filter((r) => r.owner === 'player').length ?? 0;
       const eRelics = state.relics?.filter((r) => r.owner === 'enemy').length ?? 0;
       const pTc = state.buildings.find((b) => b.team === 'player' && b.kind === 'town_center');
@@ -3878,7 +4122,9 @@ export function stepGame(state: GameState, dt: number) {
       const pKeepPct = pTc && pTc.maxHp > 0 ? pTc.hp / pTc.maxHp : 0;
       const eKeepPct = eTc && eTc.maxHp > 0 ? eTc.hp / eTc.maxHp : 0;
       let playerWins = false;
-      if (pRelics !== eRelics) {
+      if (state.spec.campaignLevel && state.stats.enemyBuildingsRazed !== 0 && pTowers !== eTowers) {
+        playerWins = pTowers > eTowers;
+      } else if (pRelics !== eRelics) {
         playerWins = pRelics > eRelics;
       } else if (Math.abs(pKeepPct - eKeepPct) > 0.05) {
         playerWins = pKeepPct > eKeepPct;
@@ -3956,11 +4202,12 @@ export interface ScoreSummary {
 export function computeScoreSummary(state: GameState): ScoreSummary {
   const victory = state.outcome === 'victory';
   const t = Math.round(state.timeSec);
+  const twoCrownMargin = state.spec.campaignLevel ? 32 : 65;
   const crowns: 0 | 1 | 2 | 3 = !victory
     ? 0
     : t <= state.spec.parSec
       ? 3
-      : t <= state.spec.parSec + 65
+      : t <= state.spec.parSec + twoCrownMargin
         ? 2
         : 1;
 

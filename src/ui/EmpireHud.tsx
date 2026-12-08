@@ -58,6 +58,7 @@ export interface HudSnapshot {
   relicsTotal?: number;
   townBellActive?: boolean;
   townBellSec?: number;
+  surgeActive?: boolean;
   ghostBreach?: { username: string; timeSec: number; tileX: number; tileY: number } | null;
   selectedBuilding?: SelectedBuildingInspector | null;
   selectedUnitGroups?: ReadonlyArray<SelectedUnitGroupInspector>;
@@ -661,51 +662,51 @@ const HUD_CSS = `
     display: inline;
   }
   .pe-hud-top-row {
-    padding: 5px 5px 0;
-    gap: 4px;
+    padding: 4px 4px 0;
+    gap: 3px;
   }
   .pe-top-ledger {
-    padding: 3.5px 5px;
+    padding: 3px 4px;
   }
   .pe-res-strip {
-    gap: 3.5px;
+    gap: 2.5px;
   }
   .pe-res-pill {
-    font-size: 9.5px;
-    gap: 2px;
-  }
-  .pe-res-pill svg {
-    width: 10px;
-    height: 10px;
-  }
-  .pe-speed-btn {
-    padding: 2px 4.5px;
-    font-size: 9.5px;
+    font-size: 9px;
     gap: 1.5px;
   }
-  .pe-speed-btn svg {
+  .pe-res-pill svg {
     width: 9.5px;
     height: 9.5px;
   }
+  .pe-speed-btn {
+    padding: 2px 3.5px;
+    font-size: 9px;
+    gap: 1px;
+  }
+  .pe-speed-btn svg {
+    width: 9px;
+    height: 9px;
+  }
   .pe-top-right-cluster {
-    gap: 3px;
+    gap: 2.5px;
   }
   .pe-emerald-publish-btn {
     padding: 0 7px;
     font-size: 10px;
-    height: 27px;
+    height: 25px;
   }
   .pe-glass-ctrl-btn {
-    padding: 0 6px;
+    padding: 0 5px;
     font-size: 10px;
-    height: 27px;
+    height: 25px;
   }
   .pe-glass-icon-circle {
-    width: 27px;
+    width: 25px;
     padding: 0;
   }
   .pe-scout-btn-compact {
-    width: 27px;
+    width: 25px;
     padding: 0;
   }
   .pe-scout-label {
@@ -1325,14 +1326,18 @@ export function EmpireHud({
       (snapshot.ownedBuildings.stable ?? 0) +
       (snapshot.ownedBuildings.monastery ?? 0) >
     0;
-  const done3 = snapshot.armyCount >= 3;
-  const showOnboarding = !isBaseBuilder && !(done1 && done2 && done3);
+  const done3 = snapshot.armyCount >= (spec.campaignLevel ? 5 : 3);
+  const showOnboarding = !isBaseBuilder && (spec.campaignLevel ? snapshot.timeSec < 48 : !(done1 && done2 && done3));
 
-  const activeOnboardingText = !done1
-    ? '1/3 Task Idle Villager'
-    : !done2
-      ? '2/3 Build Military Camp'
-      : '3/3 Muster 3+ Troops';
+  const activeOnboardingText = spec.campaignLevel
+    ? snapshot.armyCount < 4
+      ? '1/2 Train Army Fast!'
+      : '2/2 Tap Siege Keep to Charge!'
+    : !done1
+      ? '1/3 Task Idle Villager'
+      : !done2
+        ? '2/3 Build Military Camp'
+        : '3/3 Muster 3+ Troops';
 
   const onPar = Math.floor(snapshot.timeSec) <= snapshot.parSec;
   const popCapped = snapshot.popCurrent >= snapshot.popCap;
@@ -1721,6 +1726,33 @@ export function EmpireHud({
           )}
 
           <div className="pe-top-left-subrow">
+            {spec.campaignLevel && (
+              <div
+                data-testid="hud-level-pill"
+                className="pe-horse-buff-badge pe-hud-tabular"
+                style={
+                  snapshot.surgeActive
+                    ? {
+                        background: 'rgba(217, 119, 6, 0.42)',
+                        borderColor: 'rgba(253, 224, 71, 0.85)',
+                        color: '#fef08a',
+                      }
+                    : {
+                        background: 'rgba(15, 23, 42, 0.68)',
+                        borderColor: 'rgba(253, 224, 71, 0.45)',
+                        color: '#fef3c7',
+                      }
+                }
+              >
+                <EmpireIcon name={snapshot.surgeActive ? 'bolt' : 'swords'} size={11} />
+                <span>
+                  {snapshot.surgeActive
+                    ? `Lv.${spec.campaignLevel} · 2× SURGE!`
+                    : `Lv.${spec.campaignLevel} · vs ${spec.aiLeaderName}`}
+                </span>
+              </div>
+            )}
+
             {playerAge === 1 ? (
               <button
                 type="button"
@@ -1816,39 +1848,16 @@ export function EmpireHud({
             </div>
           )}
 
-          {(showOnboarding || (!isBaseBuilder && snapshot.ghostBreach)) && (
+          {showOnboarding && (
             <div className="pe-top-left-subrow">
-              {showOnboarding && (
-                <div
-                  data-testid="hud-onboarding-steps"
-                  className="pe-whisper-pill"
-                  style={{ margin: 0 }}
-                >
-                  <EmpireIcon name={!done1 ? 'villager' : !done2 ? 'barracks' : 'swords'} size={11} />
-                  <span>{activeOnboardingText}</span>
-                </div>
-              )}
-
-              {!isBaseBuilder && snapshot.ghostBreach && (
-                <button
-                  type="button"
-                  onClick={() => onFocusGhostBreach?.()}
-                  className="pe-whisper-pill pe-hud-tabular"
-                  style={{
-                    margin: 0,
-                    cursor: 'pointer',
-                    borderColor: 'rgba(192, 132, 252, 0.58)',
-                    background: 'rgba(30, 18, 48, 0.62)',
-                    color: '#f3e8ff',
-                  }}
-                  title="Tap to inspect fastest rival river breach"
-                >
-                  <EmpireIcon name="bolt" size={11} />
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    u/{stripEmoji(snapshot.ghostBreach.username)} ({formatMmSs(snapshot.ghostBreach.timeSec)})
-                  </span>
-                </button>
-              )}
+              <div
+                data-testid="hud-onboarding-steps"
+                className="pe-whisper-pill"
+                style={{ margin: 0 }}
+              >
+                <EmpireIcon name={spec.campaignLevel ? 'swords' : !done1 ? 'villager' : !done2 ? 'barracks' : 'swords'} size={11} />
+                <span>{activeOnboardingText}</span>
+              </div>
             </div>
           )}
         </div>

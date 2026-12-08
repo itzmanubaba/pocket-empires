@@ -1,71 +1,21 @@
 import React, { useState } from 'react';
 import {
-  BIOMES,
-  CIVS,
-  DAILY_MODIFIERS,
-  type DifficultyId,
-  type PlayerBaseBlueprint,
-  type SkirmishSpec,
-} from '../types/rts.js';
-import {
-  buildRecentWeekLedger,
-  createEmptyCareerProfile,
-  getCareerRankInfo,
-  type CareerProfile,
-} from '../engine/career.js';
-import {
-  generateDailyBounties,
-  type DailyBounty,
-} from '../engine/dailyBounties.js';
-import {
-  buildLiveDailyStandings,
-  formatUtcResetCountdown,
-} from '../engine/leaderboardModel.js';
-import type { HallOfFameEntry } from '../shared/messages.js';
-import { CivCrest, EmpireIcon, stripEmoji } from './EmpireIcons.js';
-import { SettingsModal, type SettingsTabId } from './SettingsModal.js';
-
-export interface LeaderboardRow {
-  username: string;
-  score: number;
-  timeSec: number;
-  crowns: number;
-  strategy: string;
-  wololos: number;
-}
-
-export interface CommunityWarStats {
-  totalPlays: number;
-  totalWins: number;
-  totalWololos: number;
-  topStrategy: string;
-  fastestCommander?: { username: string; timeSec: number } | null;
-}
+  CAMPAIGN_CHAPTERS,
+  MAX_CAMPAIGN_CROWNS,
+  TOTAL_CAMPAIGN_LEVELS,
+  getCampaignLevelSpec,
+  getChapterForLevel,
+  type CampaignProgress,
+} from '../engine/campaign.js';
+import { BIOMES, CIVS, DAILY_MODIFIERS } from '../types/rts.js';
+import { CivCrest, EmpireIcon } from './EmpireIcons.js';
 
 export interface WarRoomScreenProps {
-  dailySpec: SkirmishSpec;
-  streak: number;
-  bestScore: number | null;
-  rank: number | null;
-  leaderboard: LeaderboardRow[];
-  hallOfFame?: HallOfFameEntry[];
-  community: CommunityWarStats;
-  aiModeLabel: string;
-  playerBases?: PlayerBaseBlueprint[];
-  hasSavedBase?: boolean;
-  difficulty?: DifficultyId;
-  onSelectDifficulty?: (difficulty: DifficultyId) => void;
-  career?: CareerProfile;
-  dailyBounties?: DailyBounty[];
-  onPlayDaily: () => void;
-  onOpenMyBase?: () => void;
-  onRaidPlayerBase?: (base: PlayerBaseBlueprint) => void;
+  progress: CampaignProgress;
+  selectedLevel: number;
+  onSelectLevel: (level: number) => void;
+  onStartLevel: (level: number) => void;
   onOpenSettings?: () => void;
-  onOpenLeaderboard?: () => void;
-  onPlayCustomSpec: (spec: SkirmishSpec) => void;
-  onCraftPrompt: (
-    prompt: string,
-  ) => Promise<{ spec: SkirmishSpec; shareCode: string; flavorSummary: string }>;
 }
 
 function SettingsGearSvg({ size = 18 }: { size?: number }) {
@@ -89,44 +39,37 @@ function SettingsGearSvg({ size = 18 }: { size?: number }) {
   );
 }
 
-function HomeFortSvg({ size = 17 }: { size?: number }) {
+function LockSvg({ size = 11 }: { size?: number }) {
   return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      aria-hidden="true"
-      style={{ flexShrink: 0 }}
-    >
-      <path
-        d="M3.5 20.5V9.5H6.5V11.2H9.2V9.5H14.8V11.2H17.5V9.5H20.5V20.5H3.5Z"
-        fill="rgba(226,232,240,0.22)"
-        stroke="#fde68a"
-        strokeWidth="1.45"
-        strokeLinejoin="round"
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <rect
+        x="5"
+        y="11"
+        width="14"
+        height="10"
+        rx="2.2"
+        stroke="rgba(148,163,184,0.85)"
+        strokeWidth="1.8"
+        fill="rgba(15,23,42,0.55)"
       />
       <path
-        d="M7.5 9.5V4.8L12 2.5L16.5 4.8V9.5"
-        stroke="#f8fafc"
-        strokeWidth="1.4"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M9.8 20.5V15.4C9.8 14.1 10.8 13.2 12 13.2C13.2 13.2 14.2 14.1 14.2 15.4V20.5"
-        fill="rgba(245,166,35,0.35)"
-        stroke="#fde68a"
-        strokeWidth="1.3"
+        d="M8 11V7.8C8 5.6 9.8 3.8 12 3.8C14.2 3.8 16 5.6 16 7.8V11"
+        stroke="rgba(148,163,184,0.85)"
+        strokeWidth="1.8"
+        strokeLinecap="round"
       />
     </svg>
   );
 }
 
-const HOME_OVERLAY_CSS = `
-@keyframes pe-sheet-rise {
-  from { opacity: 0; transform: translateY(8px) scale(0.98); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
+function formatMmSs(totalSec: number): string {
+  const s = Math.max(0, Math.round(totalSec));
+  const mins = Math.floor(s / 60);
+  const secs = String(s % 60).padStart(2, '0');
+  return `${mins}:${secs}`;
 }
+
+const CAMPAIGN_HOME_CSS = `
 .pe-home-overlay {
   position: absolute;
   inset: 0;
@@ -135,12 +78,12 @@ const HOME_OVERLAY_CSS = `
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 16px;
+  padding: 12px;
   overflow: hidden;
   background: radial-gradient(
     circle at 50% 44%,
-    rgba(12, 20, 26, 0.08) 0%,
-    rgba(8, 14, 20, 0.36) 100%
+    rgba(10, 16, 22, 0.14) 0%,
+    rgba(6, 10, 16, 0.48) 100%
   );
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   color: #f8fafc;
@@ -151,7 +94,7 @@ const HOME_OVERLAY_CSS = `
   box-sizing: border-box;
 }
 .pe-home-serif {
-  font-family: 'Cinzel', 'Palatino Linotype', 'Book Antiqua', 'Georgia', serif;
+  font-family: 'Cinzel', 'Palatino Linotype', 'Book Antiqua', Georgia, serif;
   letter-spacing: 0.06em;
 }
 .pe-home-tabular {
@@ -159,14 +102,14 @@ const HOME_OVERLAY_CSS = `
 }
 .pe-home-settings-btn {
   position: absolute;
-  top: 14px;
-  right: 14px;
+  top: 12px;
+  right: 12px;
   z-index: 30;
   cursor: pointer;
-  width: 40px;
-  height: 40px;
+  width: 38px;
+  height: 38px;
   border-radius: 999px;
-  background: rgba(15, 22, 32, 0.36);
+  background: rgba(15, 22, 32, 0.48);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   border: 1px solid rgba(255, 255, 255, 0.26);
@@ -175,991 +118,496 @@ const HOME_OVERLAY_CSS = `
   align-items: center;
   justify-content: center;
   padding: 0;
-  box-shadow:
-    0 6px 20px rgba(0, 0, 0, 0.26),
-    inset 0 1px 0 rgba(255, 255, 255, 0.22);
-  transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
 }
 .pe-home-settings-btn:hover {
-  background: rgba(24, 34, 48, 0.50);
-  border-color: rgba(254, 240, 138, 0.58);
+  background: rgba(24, 34, 48, 0.65);
+  border-color: rgba(254, 240, 138, 0.6);
 }
-.pe-home-settings-btn:active {
-  transform: scale(0.95);
-}
-.pe-home-center-stack {
+.pe-home-stack {
   width: 100%;
-  max-width: 372px;
-  max-height: calc(100dvh - 24px);
+  max-width: 396px;
+  max-height: calc(100dvh - 20px);
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 8px;
 }
-.pe-habit-card {
+.pe-campaign-panel {
   width: 100%;
-  padding: 9px 11px;
-  border-radius: 16px;
-  background: rgba(14, 20, 30, 0.56);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid rgba(255, 255, 255, 0.20);
+  padding: 10px 11px;
+  border-radius: 18px;
+  background: rgba(12, 18, 28, 0.7);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 255, 255, 0.2);
   box-shadow:
-    0 12px 28px rgba(0, 0, 0, 0.34),
+    0 16px 36px rgba(0, 0, 0, 0.42),
     inset 0 1px 0 rgba(255, 255, 255, 0.16);
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 8px;
 }
-.pe-diff-bar {
+.pe-chapter-bar {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 4px;
-  padding: 2.5px;
-  border-radius: 10px;
-  background: rgba(8, 12, 18, 0.52);
+  padding: 3px;
+  border-radius: 11px;
+  background: rgba(6, 10, 16, 0.56);
   border: 1px solid rgba(255, 255, 255, 0.12);
 }
-.pe-diff-pill {
+.pe-chapter-tab {
   cursor: pointer;
-  padding: 5px 4px;
+  padding: 5px 2px;
   border-radius: 8px;
   border: 1px solid transparent;
   background: transparent;
-  color: rgba(226, 232, 240, 0.78);
+  color: rgba(226, 232, 240, 0.76);
   font-size: 10.5px;
-  font-weight: 700;
-  display: inline-flex;
+  font-weight: 800;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.15;
+  transition: all 0.12s ease;
+}
+.pe-chapter-tab:hover {
+  color: #ffffff;
+}
+.pe-chapter-tab-active {
+  background: rgba(245, 166, 35, 0.25);
+  border-color: rgba(253, 224, 71, 0.55);
+  color: #fef3c7;
+}
+.pe-level-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+}
+.pe-level-tile {
+  cursor: pointer;
+  position: relative;
+  padding: 6px 2px 5px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(255, 255, 255, 0.06);
+  color: #f8fafc;
+  display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 3px;
-  white-space: nowrap;
-  transition: all 0.13s ease;
+  transition: transform 0.08s ease, border-color 0.12s ease, background 0.12s ease;
 }
-.pe-diff-pill:hover {
-  color: #ffffff;
+.pe-level-tile:hover:not(:disabled) {
+  border-color: rgba(253, 224, 71, 0.58);
+  background: rgba(255, 255, 255, 0.12);
 }
-.pe-diff-pill-active {
-  background: rgba(245, 166, 35, 0.24);
-  border-color: rgba(253, 224, 71, 0.52);
-  color: #fef3c7;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.26);
+.pe-level-tile:active:not(:disabled) {
+  transform: scale(0.95);
 }
-.pe-bounties-row {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+.pe-level-tile-selected {
+  background: linear-gradient(180deg, rgba(245, 166, 35, 0.34) 0%, rgba(180, 83, 9, 0.32) 100%);
+  border-color: #fde047;
+  box-shadow: 0 0 0 1px rgba(253, 224, 71, 0.35), 0 4px 12px rgba(0, 0, 0, 0.35);
+}
+.pe-level-tile-boss:not(.pe-level-tile-locked):not(.pe-level-tile-selected) {
+  border-color: rgba(248, 113, 113, 0.48);
+  background: rgba(153, 27, 27, 0.22);
+}
+.pe-level-tile-locked {
+  cursor: not-allowed;
+  opacity: 0.45;
+  background: rgba(15, 23, 42, 0.45);
+  border-color: rgba(148, 163, 184, 0.16);
+}
+.pe-brief-card {
+  width: 100%;
+  padding: 9px 11px;
+  border-radius: 14px;
+  background: rgba(8, 13, 22, 0.62);
+  border: 1px solid rgba(253, 224, 71, 0.28);
+  display: flex;
+  flex-direction: column;
   gap: 5px;
 }
-.pe-bounty-chip {
-  padding: 5px 6px;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.pe-bounty-chip-done {
-  background: rgba(16, 185, 129, 0.16);
-  border-color: rgba(52, 211, 153, 0.52);
-}
-.pe-week-strip {
-  display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 4px;
-}
-.pe-week-day {
-  cursor: pointer;
-  padding: 4px 2px;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.045);
-  border: 1px solid rgba(255, 255, 255, 0.11);
-  color: rgba(226, 232, 240, 0.85);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2.5px;
-  font-size: 9.5px;
-  font-weight: 700;
-  transition: border-color 0.12s ease, background 0.12s ease, transform 0.08s ease;
-}
-.pe-week-day:hover {
-  border-color: rgba(253, 224, 71, 0.5);
-  background: rgba(255, 255, 255, 0.1);
-}
-.pe-week-day:active {
-  transform: scale(0.96);
-}
-.pe-week-day-today {
-  border-color: rgba(251, 191, 36, 0.62);
-  background: rgba(245, 166, 35, 0.16);
-  color: #fef3c7;
-}
-.pe-home-secondary-grid {
-  width: 100%;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 7px;
-}
-.pe-home-primary-cta {
+.pe-battle-cta {
   width: 100%;
   cursor: pointer;
-  padding: 12px 16px;
+  padding: 13px 16px;
   border-radius: 999px;
-  background: linear-gradient(
-    135deg,
-    rgba(245, 168, 36, 0.68) 0%,
-    rgba(217, 119, 6, 0.58) 100%
-  );
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border: 1px solid rgba(254, 240, 138, 0.65);
+  background: linear-gradient(180deg, #f59e0b 0%, #d97706 54%, #b45309 100%);
+  border: 1.5px solid #fef08a;
   color: #fffbeb;
-  text-shadow:
-    0 1px 3px rgba(20, 12, 4, 0.68),
-    0 0 12px rgba(254, 240, 138, 0.22);
+  text-shadow: 0 1px 3px rgba(20, 10, 2, 0.8);
   font-weight: 900;
-  font-size: 13.5px;
-  letter-spacing: 0.05em;
+  font-size: 14.5px;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   box-shadow:
-    0 10px 28px rgba(245, 168, 36, 0.26),
-    0 4px 14px rgba(0, 0, 0, 0.28),
-    inset 0 1px 0 rgba(255, 252, 232, 0.55);
+    0 10px 26px rgba(245, 158, 11, 0.34),
+    0 4px 0 #78350f,
+    inset 0 1px 0 rgba(255, 253, 240, 0.65);
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  transition: transform 0.1s ease, filter 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+  transition: transform 0.08s ease, filter 0.14s ease;
 }
-.pe-home-primary-cta:hover {
+.pe-battle-cta:hover {
   filter: brightness(1.07);
-  border-color: rgba(254, 249, 195, 0.85);
-  box-shadow:
-    0 12px 32px rgba(245, 168, 36, 0.38),
-    0 6px 18px rgba(0, 0, 0, 0.34),
-    inset 0 1px 0 rgba(255, 253, 240, 0.72);
 }
-.pe-home-primary-cta:active {
-  transform: translateY(1.5px) scale(0.99);
-}
-.pe-home-glass-pill-btn {
-  width: 100%;
-  cursor: pointer;
-  padding: 10px 12px;
-  border-radius: 999px;
-  background: linear-gradient(
-    135deg,
-    rgba(18, 26, 36, 0.38) 0%,
-    rgba(12, 18, 28, 0.32) 100%
-  );
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  color: #f8fafc;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.52);
-  font-weight: 700;
-  font-size: 13px;
-  letter-spacing: 0.01em;
-  box-shadow:
-    0 8px 24px rgba(0, 0, 0, 0.24),
-    inset 0 1px 0 rgba(255, 255, 255, 0.20);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
-}
-.pe-home-glass-pill-btn:hover {
-  background: linear-gradient(
-    135deg,
-    rgba(26, 36, 50, 0.50) 0%,
-    rgba(18, 26, 38, 0.44) 100%
-  );
-  border-color: rgba(254, 240, 138, 0.52);
-}
-.pe-home-glass-pill-btn:active {
-  transform: translateY(1px) scale(0.99);
-}
-.pe-raid-sheet {
-  width: min(92vw, 372px);
-  max-height: min(34dvh, 235px);
-  margin-top: 4px;
-  display: flex;
-  flex-direction: column;
-  background: rgba(14, 20, 30, 0.58);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  border-radius: 18px;
-  box-shadow:
-    0 18px 44px rgba(0, 0, 0, 0.46),
-    inset 0 1px 0 rgba(255, 255, 255, 0.18);
-  overflow: hidden;
-  animation: pe-sheet-rise 0.18s cubic-bezier(0.2, 0.9, 0.3, 1);
-}
-.pe-raid-attack-btn {
-  cursor: pointer;
-  flex-shrink: 0;
-  padding: 6px 11px;
-  border-radius: 999px;
-  border: 1px solid rgba(254, 240, 138, 0.65);
-  background: linear-gradient(
-    135deg,
-    rgba(245, 168, 36, 0.72) 0%,
-    rgba(217, 119, 6, 0.62) 100%
-  );
-  color: #fffbeb;
-  text-shadow: 0 1px 2px rgba(20, 12, 4, 0.65);
-  font-size: 11.5px;
-  font-weight: 900;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  transition: filter 0.12s ease, transform 0.08s ease;
-}
-.pe-raid-attack-btn:hover {
-  filter: brightness(1.08);
-}
-.pe-raid-attack-btn:active {
-  transform: scale(0.96);
-}
-@media (max-height: 700px) {
-  .pe-home-overlay {
-    padding: 10px 12px;
-  }
-  .pe-home-center-stack {
-    max-height: calc(100dvh - 16px);
-    gap: 5px;
-  }
-  .pe-habit-card {
-    padding: 7px 9px;
-    gap: 5px;
-  }
-  .pe-diff-pill {
-    padding: 3.5px 4px;
-    font-size: 10px;
-  }
-  .pe-bounty-chip {
-    padding: 4px 5px;
-  }
-  .pe-week-day {
-    padding: 3px 2px;
-  }
-  .pe-home-primary-cta {
-    padding: 9px 14px;
-    font-size: 12.5px;
-  }
-  .pe-home-glass-pill-btn {
-    padding: 7.5px 11px;
-    font-size: 12px;
-  }
-  .pe-raid-sheet {
-    max-height: min(30dvh, 180px);
-  }
+.pe-battle-cta:active {
+  transform: translateY(2px);
 }
 `;
 
-const DIFFICULTY_OPTIONS: ReadonlyArray<{ id: DifficultyId; label: string; mult: string }> = [
-  { id: 'standard', label: 'Standard', mult: '1×' },
-  { id: 'veteran', label: 'Veteran', mult: '1.2×' },
-  { id: 'imperial', label: 'Imperial', mult: '1.35×' },
-];
-
 export function WarRoomScreen({
-  dailySpec,
-  streak,
-  bestScore,
-  rank,
-  leaderboard,
-  hallOfFame = [],
-  community,
-  aiModeLabel,
-  playerBases = [],
-  hasSavedBase = false,
-  difficulty = 'standard',
-  onSelectDifficulty,
-  career,
-  dailyBounties,
-  onPlayDaily,
-  onOpenMyBase,
-  onRaidPlayerBase,
+  progress,
+  selectedLevel,
+  onSelectLevel,
+  onStartLevel,
   onOpenSettings,
-  onOpenLeaderboard,
-  onPlayCustomSpec,
-  onCraftPrompt,
 }: WarRoomScreenProps) {
-  const [raidSheetOpen, setRaidSheetOpen] = useState(false);
-  const [fallbackSettingsOpen, setFallbackSettingsOpen] = useState(false);
-  const [fallbackSettingsTab, setFallbackSettingsTab] = useState<SettingsTabId>('settings');
+  const targetChapter = getChapterForLevel(selectedLevel).id;
+  const [activeChapterId, setActiveChapterId] = useState<1 | 2 | 3 | 4 | 5>(targetChapter);
+  const [trackedSelectedLevel, setTrackedSelectedLevel] = useState<number>(selectedLevel);
 
-  const careerProfile = career ?? createEmptyCareerProfile();
-  const careerRank = getCareerRankInfo(careerProfile.xp);
-  const bounties = dailyBounties ?? generateDailyBounties(dailySpec);
-  const completedTodayBounties = new Set(careerProfile.days[dailySpec.dateKey]?.bountyIds ?? []);
-  const weekLedger = buildRecentWeekLedger(dailySpec.dateKey, careerProfile);
-  const resetCountdown = formatUtcResetCountdown();
-
-  const localBestRow =
-    bestScore !== null
-      ? {
-          username: 'You',
-          score: bestScore,
-          timeSec: careerProfile.days[dailySpec.dateKey]?.bestTimeSec ?? dailySpec.parSec,
-          crowns: careerProfile.days[dailySpec.dateKey]?.crowns ?? 1,
-          strategy: 'Your Best',
-          wololos: 0,
-        }
-      : null;
-  const liveStandings = buildLiveDailyStandings(dailySpec, leaderboard, localBestRow, rank);
-  const topStanding = liveStandings[0] ?? null;
-
-  const decree = DAILY_MODIFIERS[dailySpec.modifier];
-  const pCiv = CIVS[dailySpec.playerCiv];
-  const eCiv = CIVS[dailySpec.enemyCiv];
-
-  const handleSettingsClick = () => {
-    if (onOpenSettings) {
-      onOpenSettings();
-    } else {
-      setFallbackSettingsTab('settings');
-      setFallbackSettingsOpen(true);
+  if (selectedLevel !== trackedSelectedLevel) {
+    setTrackedSelectedLevel(selectedLevel);
+    if (targetChapter !== activeChapterId) {
+      setActiveChapterId(targetChapter);
     }
-  };
+  }
 
-  const handleLeaderboardClick = () => {
-    if (onOpenLeaderboard) {
-      onOpenLeaderboard();
-    } else {
-      setFallbackSettingsTab('ranks');
-      setFallbackSettingsOpen(true);
-    }
-  };
+  const activeChapter =
+    CAMPAIGN_CHAPTERS.find((c) => c.id === activeChapterId) ?? CAMPAIGN_CHAPTERS[0];
+  const spec = getCampaignLevelSpec(selectedLevel);
+  const pCiv = CIVS[spec.playerCiv];
+  const eCiv = CIVS[spec.enemyCiv];
+  const biome = BIOMES[spec.biome];
+  const mod = DAILY_MODIFIERS[spec.modifier];
+  const levelRecord = progress.levels[selectedLevel];
+  const clearedCount = Object.values(progress.levels).filter((r) => r.wins > 0).length;
+
+  const chapterLevels: number[] = [];
+  for (let lv = activeChapter.startLevel; lv <= activeChapter.endLevel; lv++) {
+    chapterLevels.push(lv);
+  }
 
   return (
-    <div className="pe-home-overlay">
-      <style>{HOME_OVERLAY_CSS}</style>
+    <div data-testid="campaign-home" className="pe-home-overlay">
+      <style>{CAMPAIGN_HOME_CSS}</style>
 
-      {/* Top-Right: Single sleek frosted-glass Settings button */}
-      <button
-        type="button"
-        aria-label="Settings"
-        data-testid="home-settings-btn"
-        className="pe-home-settings-btn"
-        title="Settings, Leaderboard & Skirmish Forge"
-        onClick={handleSettingsClick}
-      >
-        <SettingsGearSvg size={19} />
-      </button>
-
-      {/* Center Airy Stack: Wordmark + Campaign & Bounties Card + Play/Leaderboard/Base Controls */}
-      <div className="pe-home-center-stack">
-        {/* Floating Wordmark + Matchup Pill */}
-        <div
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            gap: '5px',
-            textAlign: 'center',
-            maxWidth: '100%',
-          }}
+      {onOpenSettings && (
+        <button
+          type="button"
+          data-testid="home-settings-btn"
+          aria-label="Settings"
+          title="Settings"
+          className="pe-home-settings-btn"
+          onClick={onOpenSettings}
         >
+          <SettingsGearSvg size={18} />
+        </button>
+      )}
+
+      <div className="pe-home-stack">
+        {/* Title & Campaign Crown Bar */}
+        <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px' }}>
           <h1
             className="pe-home-serif"
             style={{
               margin: 0,
-              fontSize: 'clamp(23px, 5vw, 30px)',
+              fontSize: 'clamp(22px, 5.6vw, 29px)',
               fontWeight: 900,
+              lineHeight: 1.05,
               color: '#fef3c7',
-              lineHeight: 1.06,
-              textShadow:
-                '0 2px 14px rgba(0, 0, 0, 0.78), 0 1px 3px rgba(0, 0, 0, 0.9)',
+              textShadow: '0 3px 14px rgba(0, 0, 0, 0.72)',
             }}
           >
             POCKET EMPIRES
           </h1>
 
           <div
+            data-testid="campaign-progress-pill"
             className="pe-home-tabular"
             style={{
-              display: 'flex',
-              flexDirection: 'column',
+              display: 'inline-flex',
               alignItems: 'center',
-              gap: '2px',
-              padding: '4.5px 12px',
-              borderRadius: '14px',
-              background: 'rgba(14, 22, 32, 0.48)',
-              backdropFilter: 'blur(12px)',
-              WebkitBackdropFilter: 'blur(12px)',
-              border: '1px solid rgba(255, 255, 255, 0.24)',
-              fontSize: '10.5px',
-              fontWeight: 700,
-              color: 'rgba(248, 250, 252, 0.96)',
-              textShadow: '0 1px 2px rgba(0, 0, 0, 0.5)',
-              boxShadow: '0 4px 14px rgba(0, 0, 0, 0.22)',
-              maxWidth: '100%',
+              gap: '8px',
+              padding: '3.5px 12px',
+              borderRadius: '999px',
+              background: 'rgba(12, 18, 28, 0.72)',
+              border: '1px solid rgba(253, 224, 71, 0.42)',
+              fontSize: '11.5px',
+              fontWeight: 800,
+              color: '#fef3c7',
             }}
           >
-            <div style={{ color: '#fde68a', fontWeight: 800 }}>
-              {`Daily #${dailySpec.puzzleNumber} · ${stripEmoji(dailySpec.mapName)}`}
-            </div>
-            <div
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                flexWrap: 'wrap',
-                gap: '4px',
-                fontSize: '10px',
-                color: 'rgba(226, 232, 240, 0.94)',
-              }}
-            >
-              <CivCrest civ={dailySpec.playerCiv} size={12} />
-              <span>{pCiv.name}</span>
-              <span style={{ opacity: 0.72 }}>vs</span>
-              <CivCrest civ={dailySpec.enemyCiv} size={12} />
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+              <EmpireIcon name="swords" size={12} />
               <span>
-                {stripEmoji(dailySpec.aiLeaderName)} ({eCiv.name})
+                Cleared {clearedCount}/{TOTAL_CAMPAIGN_LEVELS}
               </span>
-            </div>
+            </span>
+            <span style={{ opacity: 0.4 }}>·</span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#fde047' }}>
+              <EmpireIcon name="crown" size={12} />
+              <span>
+                {progress.totalCrowns}/{MAX_CAMPAIGN_CROWNS}
+              </span>
+            </span>
           </div>
         </div>
 
-        {/* Daily Campaign, Career XP, Difficulty, 3 Bounties & 7-Day Crown Calendar Card */}
-        <section className="pe-habit-card pe-home-tabular" aria-label="Daily Campaign and Bounties">
-          {/* Career Rank & Reset Countdown */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '5px', minWidth: 0 }}>
-              <EmpireIcon name="medal" size={13} />
-              <span style={{ fontSize: '11px', fontWeight: 800, color: '#fde68a', whiteSpace: 'nowrap' }}>
-                Lv.{careerRank.level} {careerRank.title}
-              </span>
-              {streak > 0 && (
-                <span
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '2px',
-                    padding: '1px 6px',
-                    borderRadius: '999px',
-                    background: 'rgba(245, 166, 35, 0.2)',
-                    border: '1px solid rgba(253, 224, 71, 0.4)',
-                    fontSize: '9.5px',
-                    fontWeight: 800,
-                    color: '#fef3c7',
-                  }}
-                >
-                  <EmpireIcon name="flame" size={10} />
-                  <span>{streak}d</span>
-                </span>
-              )}
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '10px', color: 'rgba(203, 213, 225, 0.82)', fontWeight: 700, whiteSpace: 'nowrap' }}>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '2px', color: '#fde68a' }}>
-                <EmpireIcon name="crown" size={10} />
-                <span>{careerProfile.totalCrowns}</span>
-              </span>
-              <span>· {resetCountdown}</span>
-            </div>
-          </div>
-
-          <div
-            style={{
-              height: '4px',
-              width: '100%',
-              borderRadius: '999px',
-              background: 'rgba(255, 255, 255, 0.1)',
-              overflow: 'hidden',
-            }}
-            title={`${careerRank.currentXp} XP`}
-          >
-            <div
-              style={{
-                width: `${careerRank.progressPct}%`,
-                height: '100%',
-                background: 'linear-gradient(90deg, #f59e0b 0%, #fef08a 100%)',
-                borderRadius: '999px',
-              }}
-            />
-          </div>
-
-          {/* Touch-visible Royal Decree & Civ Perk Briefing */}
-          <div
-            style={{
-              padding: '4.5px 7px',
-              borderRadius: '9px',
-              background: 'rgba(8, 12, 18, 0.44)',
-              border: '1px solid rgba(253, 224, 71, 0.22)',
-              fontSize: '9.5px',
-              lineHeight: 1.28,
-              color: 'rgba(226, 232, 240, 0.92)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '1.5px',
-            }}
-          >
-            <div>
-              <strong style={{ color: '#fde68a' }}>{stripEmoji(decree.name)}:</strong>{' '}
-              <span>{stripEmoji(decree.decree)}</span>
-            </div>
-            <div>
-              <strong style={{ color: '#93c5fd' }}>{pCiv.name} Perk:</strong>{' '}
-              <span>{stripEmoji(pCiv.perkSummary)}</span>
-            </div>
-          </div>
-
-          {/* 3-Tier Tactical Difficulty Selector */}
-          <div
-            data-testid="war-room-difficulty-bar"
-            className="pe-diff-bar"
-            role="group"
-            aria-label="Siege Difficulty"
-          >
-            {DIFFICULTY_OPTIONS.map((opt) => {
-              const active = difficulty === opt.id;
+        {/* 50-Level Campaign Card */}
+        <div className="pe-campaign-panel">
+          {/* 5 Chapter Tabs */}
+          <div data-testid="campaign-chapter-tabs" className="pe-chapter-bar">
+            {CAMPAIGN_CHAPTERS.map((ch) => {
+              const isActive = ch.id === activeChapter.id;
+              const isUnlockedChapter = progress.unlockedLevel >= ch.startLevel;
               return (
                 <button
-                  key={opt.id}
+                  key={ch.id}
                   type="button"
-                  data-testid={`war-room-diff-${opt.id}`}
-                  aria-pressed={active}
-                  className={`pe-diff-pill ${active ? 'pe-diff-pill-active' : ''}`}
-                  onClick={() => onSelectDifficulty?.(opt.id)}
+                  data-testid={`chapter-tab-${ch.id}`}
+                  aria-pressed={isActive}
+                  className={`pe-chapter-tab pe-home-tabular ${
+                    isActive ? 'pe-chapter-tab-active' : ''
+                  }`}
+                  style={{ opacity: isUnlockedChapter ? 1 : 0.58 }}
+                  onClick={() => setActiveChapterId(ch.id)}
                 >
-                  <span>{opt.label}</span>
-                  <span style={{ fontSize: '9.5px', opacity: 0.85, color: active ? '#fde047' : '#cbd5e1' }}>
-                    {opt.mult}
-                  </span>
+                  <span>{ch.roman}</span>
+                  <span style={{ fontSize: '9px', opacity: 0.85 }}>{ch.shortTitle}</span>
                 </button>
               );
             })}
           </div>
 
-          {/* Today's 3 Royal Bounties */}
-          <div data-testid="war-room-bounties" className="pe-bounties-row">
-            {bounties.map((b) => {
-              const done = completedTodayBounties.has(b.id);
-              return (
-                <div
-                  key={b.id}
-                  className={`pe-bounty-chip ${done ? 'pe-bounty-chip-done' : ''}`}
-                  title={`${b.title}: ${b.description} (+${b.bonusScore} pts)`}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '3px' }}>
-                    <EmpireIcon name={b.icon} size={12} />
-                    {done ? (
-                      <EmpireIcon name="check" size={11} />
-                    ) : (
-                      <span style={{ fontSize: '9px', fontWeight: 800, color: '#fde68a' }}>
-                        +{b.bonusScore}
-                      </span>
-                    )}
-                  </div>
-                  <div
-                    style={{
-                      fontSize: '9.5px',
-                      fontWeight: 800,
-                      color: done ? '#d1fae5' : '#f8fafc',
-                      whiteSpace: 'nowrap',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                    }}
-                  >
-                    {stripEmoji(b.title)}
-                  </div>
-                  <div
-                    style={{
-                      fontSize: '8.5px',
-                      fontWeight: 600,
-                      color: 'rgba(203, 213, 225, 0.82)',
-                      lineHeight: 1.15,
-                      overflow: 'hidden',
-                      display: '-webkit-box',
-                      WebkitLineClamp: 2,
-                      WebkitBoxOrient: 'vertical',
-                    }}
-                  >
-                    {stripEmoji(b.description)}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* 7-Day Crown Streak Calendar Strip */}
-          <div data-testid="war-room-week-strip" className="pe-week-strip" role="group" aria-label="7-Day Siege Calendar">
-            {weekLedger.map((day) => (
-              <button
-                key={day.dateKey}
-                type="button"
-                className={`pe-week-day ${day.isToday ? 'pe-week-day-today' : ''}`}
-                title={`Daily #${day.spec.puzzleNumber} (${day.spec.mapName}) — ${day.crowns}/3 Crowns`}
-                onClick={() => {
-                  if (day.isToday) {
-                    onPlayDaily();
-                  } else {
-                    onPlayCustomSpec({
-                      ...day.spec,
-                      difficulty,
-                      isArchiveDaily: true,
-                      isCustom: false,
-                    });
-                  }
-                }}
-              >
-                <span>#{day.spec.puzzleNumber}</span>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '2px' }}>
-                  {[1, 2, 3].map((dot) => (
-                    <span
-                      key={dot}
-                      style={{
-                        width: '4.5px',
-                        height: '4.5px',
-                        borderRadius: '50%',
-                        background:
-                          day.crowns >= dot
-                            ? '#fbbf24'
-                            : 'rgba(255, 255, 255, 0.16)',
-                      }}
-                    />
-                  ))}
-                </span>
-              </button>
-            ))}
-          </div>
-        </section>
-
-        {/* Button 1: Primary 1-Tap Play */}
-        <button
-          type="button"
-          data-testid="war-room-play-daily"
-          className="pe-home-primary-cta pe-home-serif"
-          onClick={onPlayDaily}
-        >
-          <EmpireIcon name="horn" size={18} />
-          <span>SOUND THE HORN — TAP TO PLAY</span>
-        </button>
-
-        {/* Button 2: Live 3-League Leaderboard Hub */}
-        <button
-          type="button"
-          data-testid="home-leaderboard-btn"
-          className="pe-home-glass-pill-btn pe-home-tabular"
-          style={{ justifyContent: 'space-between', padding: '9px 14px' }}
-          onClick={handleLeaderboardClick}
-        >
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '7px' }}>
-            <EmpireIcon name="trophy" size={15} />
-            <span>Leaderboard · Hall of Fame</span>
-          </span>
-          <span
-            style={{
-              padding: '2px 8px',
-              borderRadius: '999px',
-              background: 'rgba(245, 166, 35, 0.2)',
-              border: '1px solid rgba(253, 224, 71, 0.45)',
-              color: '#fde68a',
-              fontSize: '10.5px',
-              fontWeight: 800,
-              maxWidth: '148px',
-              whiteSpace: 'nowrap',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-            }}
-          >
-            {rank !== null
-              ? `Rank #${rank}`
-              : topStanding
-                ? `#1 ${stripEmoji(topStanding.username)}`
-                : 'Top 15'}
-          </span>
-        </button>
-
-        {/* Secondary Row: My Base + Raid Players */}
-        <div className="pe-home-secondary-grid">
-          <button
-            type="button"
-            data-testid="home-my-base-btn"
-            className="pe-home-glass-pill-btn pe-home-tabular"
-            title={`Royal Treasury: ${careerProfile.treasury.wood}W · ${careerProfile.treasury.food}F · ${careerProfile.treasury.gold}G`}
-            onClick={() => onOpenMyBase?.()}
-          >
-            <HomeFortSvg size={15} />
-            <span>My Base</span>
-            <span
-              style={{
-                padding: '1.5px 6px',
-                borderRadius: '999px',
-                background: 'rgba(245, 166, 35, 0.16)',
-                border: '1px solid rgba(253, 224, 71, 0.35)',
-                color: '#fde68a',
-                fontSize: '9.5px',
-                fontWeight: 800,
-              }}
-            >
-              {careerProfile.treasury.gold}G
-            </span>
-            {hasSavedBase && (
-              <span
-                style={{
-                  width: '6.5px',
-                  height: '6.5px',
-                  borderRadius: '50%',
-                  background: '#34d399',
-                  boxShadow: '0 0 8px rgba(52, 211, 153, 0.8)',
-                  flexShrink: 0,
-                }}
-                title="Stronghold Saved"
-              />
-            )}
-          </button>
-
-          <button
-            type="button"
-            data-testid="home-raid-players-btn"
-            aria-expanded={raidSheetOpen}
-            className="pe-home-glass-pill-btn"
-            style={
-              raidSheetOpen
-                ? {
-                    background: 'rgba(24, 34, 48, 0.52)',
-                    borderColor: 'rgba(254, 240, 138, 0.6)',
-                  }
-                : undefined
-            }
-            onClick={() => setRaidSheetOpen((prev) => !prev)}
-          >
-            <EmpireIcon name="swords" size={15} />
-            <span>Raid Players</span>
-            {playerBases.length > 0 && (
-              <span
-                className="pe-home-tabular"
-                style={{
-                  padding: '1px 6px',
-                  borderRadius: '999px',
-                  background: 'rgba(255, 255, 255, 0.12)',
-                  color: '#fde68a',
-                  fontSize: '10.5px',
-                  fontWeight: 800,
-                }}
-              >
-                {playerBases.length}
-              </span>
-            )}
-          </button>
-        </div>
-      </div>
-
-      {/* Compact Frosted-Glass Raid Target Sheet */}
-      {raidSheetOpen && (
-        <section
-          data-testid="raid-target-sheet"
-          aria-label="Raid Target Forts"
-          className="pe-raid-sheet"
-        >
           <div
             style={{
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
-              gap: '8px',
-              padding: '9px 13px 8px',
-              borderBottom: '1px solid rgba(255, 255, 255, 0.1)',
+              gap: '6px',
+              padding: '0 2px',
             }}
           >
-            <span
+            <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#fde68a' }}>
+              Chapter {activeChapter.roman}: {activeChapter.title}
+            </span>
+            <span style={{ fontSize: '10px', color: 'rgba(203, 213, 225, 0.78)' }}>
+              {activeChapter.subtitle}
+            </span>
+          </div>
+
+          {/* 10-Level Grid for Active Chapter */}
+          <div data-testid="campaign-level-grid" className="pe-level-grid pe-home-tabular">
+            {chapterLevels.map((lv) => {
+              const unlocked = lv <= progress.unlockedLevel;
+              const isSelected = lv === selectedLevel;
+              const isBoss = lv % 5 === 0;
+              const crowns = progress.levels[lv]?.crowns ?? 0;
+
+              return (
+                <button
+                  key={lv}
+                  type="button"
+                  data-testid={`level-btn-${lv}`}
+                  disabled={!unlocked}
+                  aria-pressed={isSelected}
+                  aria-label={`Level ${lv}${isBoss ? ' Boss' : ''}${
+                    unlocked ? `, ${crowns} of 3 crowns` : ', Locked'
+                  }`}
+                  className={`pe-level-tile ${isSelected ? 'pe-level-tile-selected' : ''} ${
+                    isBoss ? 'pe-level-tile-boss' : ''
+                  } ${!unlocked ? 'pe-level-tile-locked' : ''}`}
+                  onClick={() => {
+                    if (unlocked) onSelectLevel(lv);
+                  }}
+                >
+                  <span
+                    style={{
+                      fontSize: '13px',
+                      fontWeight: 900,
+                      lineHeight: 1,
+                      color: isSelected ? '#fffbeb' : isBoss ? '#fecaca' : '#f8fafc',
+                    }}
+                  >
+                    {lv}
+                  </span>
+
+                  {unlocked ? (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '2px' }}>
+                      {[1, 2, 3].map((pip) => (
+                        <span
+                          key={pip}
+                          style={{
+                            width: '5.5px',
+                            height: '5.5px',
+                            borderRadius: '999px',
+                            background:
+                              pip <= crowns ? '#facc15' : 'rgba(148, 163, 184, 0.28)',
+                            boxShadow:
+                              pip <= crowns ? '0 0 5px rgba(250, 204, 21, 0.75)' : 'none',
+                          }}
+                        />
+                      ))}
+                    </span>
+                  ) : (
+                    <LockSvg size={10} />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Selected Level Rival Briefing */}
+          <div data-testid="campaign-level-card" className="pe-brief-card">
+            <div
               style={{
-                display: 'inline-flex',
+                display: 'flex',
                 alignItems: 'center',
+                justifyContent: 'space-between',
                 gap: '6px',
+                flexWrap: 'wrap',
+              }}
+            >
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
+                <span
+                  className="pe-home-tabular"
+                  style={{
+                    padding: '2px 7px',
+                    borderRadius: '999px',
+                    background: spec.isBossLevel
+                      ? 'rgba(220, 38, 38, 0.35)'
+                      : 'rgba(245, 158, 11, 0.24)',
+                    border: `1px solid ${
+                      spec.isBossLevel ? 'rgba(252, 165, 165, 0.6)' : 'rgba(253, 224, 71, 0.5)'
+                    }`,
+                    fontSize: '10px',
+                    fontWeight: 900,
+                    color: spec.isBossLevel ? '#fecaca' : '#fef3c7',
+                    letterSpacing: '0.04em',
+                  }}
+                >
+                  {spec.isBossLevel ? `BOSS · LV.${selectedLevel}` : `LEVEL ${selectedLevel}`}
+                </span>
+                <span
+                  style={{
+                    fontSize: '12.5px',
+                    fontWeight: 800,
+                    color: '#fef3c7',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {spec.mapName}
+                </span>
+              </div>
+
+              <span
+                className="pe-home-tabular"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '3px',
+                  fontSize: '10.5px',
+                  fontWeight: 800,
+                  color: '#fde68a',
+                }}
+                title="Beat this time for 3 Crowns"
+              >
+                <EmpireIcon name="hourglass" size={11} />
+                <span>3-Crown {formatMmSs(spec.parSec)}</span>
+              </span>
+            </div>
+
+            {/* Player Civ vs CPU Rival */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '6px',
+                flexWrap: 'wrap',
                 fontSize: '11.5px',
                 fontWeight: 800,
-                textTransform: 'uppercase',
-                letterSpacing: '0.06em',
-                color: '#fef3c7',
               }}
             >
-              <EmpireIcon name="target" size={13} />
-              <span>Published Redditor Strongholds</span>
-            </span>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3.5px', color: '#93c5fd' }}>
+                  <CivCrest civ={spec.playerCiv} size={14} />
+                  <span>{pCiv.name}</span>
+                </span>
+                <span style={{ color: 'rgba(203, 213, 225, 0.65)', fontWeight: 700 }}>vs</span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3.5px', color: '#fca5a5' }}>
+                  <CivCrest civ={spec.enemyCiv} size={14} />
+                  <span>
+                    {spec.aiLeaderName} ({eCiv.name})
+                  </span>
+                </span>
+              </div>
 
-            <button
-              type="button"
-              aria-label="Close Raid Sheet"
-              onClick={() => setRaidSheetOpen(false)}
+              <span style={{ fontSize: '10px', fontWeight: 700, color: 'rgba(203, 213, 225, 0.78)' }}>
+                {biome.name}
+                {spec.modifier !== 'standard' ? ` · ${mod.name}` : ''}
+              </span>
+            </div>
+
+            {/* 1-Line Fast Tactical Directive */}
+            <div
               style={{
-                cursor: 'pointer',
-                width: '24px',
-                height: '24px',
-                borderRadius: '999px',
-                border: '1px solid rgba(255, 255, 255, 0.16)',
-                background: 'rgba(255, 255, 255, 0.07)',
+                fontSize: '11px',
+                lineHeight: 1.32,
                 color: '#e2e8f0',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                padding: 0,
               }}
             >
-              <EmpireIcon name="close" size={11} />
-            </button>
-          </div>
+              {spec.tacticalHint}
+            </div>
 
-          <div
-            style={{
-              padding: '8px 10px 10px',
-              overflowY: 'auto',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '6px',
-            }}
-          >
-            {playerBases.length === 0 ? (
+            {levelRecord && levelRecord.bestTimeSec !== null && (
               <div
+                className="pe-home-tabular"
                 style={{
-                  padding: '14px 10px',
-                  textAlign: 'center',
-                  fontSize: '12px',
-                  color: 'rgba(226, 232, 240, 0.78)',
                   display: 'flex',
-                  flexDirection: 'column',
                   alignItems: 'center',
-                  gap: '8px',
+                  justifyContent: 'space-between',
+                  fontSize: '10px',
+                  fontWeight: 700,
+                  color: '#86efac',
+                  paddingTop: '2px',
+                  borderTop: '1px solid rgba(255, 255, 255, 0.08)',
                 }}
               >
-                <span>No player strongholds published yet — build & publish yours first!</span>
-                {onOpenMyBase && (
-                  <button
-                    type="button"
-                    className="pe-raid-attack-btn"
-                    onClick={() => {
-                      setRaidSheetOpen(false);
-                      onOpenMyBase();
-                    }}
-                  >
-                    <HomeFortSvg size={13} />
-                    <span>Open My Base</span>
-                  </button>
-                )}
+                <span>
+                  Best Clear: {formatMmSs(levelRecord.bestTimeSec)} ({levelRecord.crowns}/3 Crowns)
+                </span>
+                <span>Best Score: {levelRecord.bestScore.toLocaleString()} pts</span>
               </div>
-            ) : (
-              playerBases.map((b, idx) => {
-                const wallCount = b.buildings.filter((x) => x.kind === 'stone_wall').length;
-                const bldgCount = b.buildings.length - wallCount;
-                const civDef = CIVS[b.civ];
-                const biomeDef = BIOMES[b.biome];
-                return (
-                  <div
-                    key={`${b.owner}-${idx}`}
-                    className="pe-home-tabular"
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: '8px',
-                      padding: '8px 10px',
-                      borderRadius: '12px',
-                      background: 'rgba(255, 255, 255, 0.055)',
-                      border: '1px solid rgba(255, 255, 255, 0.12)',
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
-                      <CivCrest civ={b.civ} size={20} />
-                      <div style={{ minWidth: 0 }}>
-                        <div
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '5px',
-                            flexWrap: 'wrap',
-                            fontSize: '12.5px',
-                            fontWeight: 800,
-                            color: '#f8fafc',
-                          }}
-                        >
-                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            {stripEmoji(b.empireName)}
-                          </span>
-                          <span style={{ fontSize: '11px', fontWeight: 600, color: 'rgba(203, 213, 225, 0.8)' }}>
-                            u/{stripEmoji(b.owner)}
-                          </span>
-                        </div>
-                        <div
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '6px',
-                            flexWrap: 'wrap',
-                            fontSize: '10.5px',
-                            color: 'rgba(203, 213, 225, 0.74)',
-                            marginTop: '2px',
-                          }}
-                        >
-                          <span>{civDef.name} · {biomeDef.name}</span>
-                          <span>
-                            · {bldgCount} bldgs{wallCount > 0 ? ` · ${wallCount} walls` : ''}
-                          </span>
-                          <span
-                            style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '2px',
-                              color: '#fde68a',
-                              fontWeight: 800,
-                            }}
-                          >
-                            <EmpireIcon name="trophy" size={11} />
-                            <span>{b.trophies}</span>
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      data-testid={`raid-attack-${idx}`}
-                      className="pe-raid-attack-btn"
-                      onClick={() => {
-                        setRaidSheetOpen(false);
-                        onRaidPlayerBase?.(b);
-                      }}
-                    >
-                      <EmpireIcon name="swords" size={12} />
-                      <span>Attack</span>
-                    </button>
-                  </div>
-                );
-              })
             )}
           </div>
-        </section>
-      )}
+        </div>
 
-      {/* Standalone fallback Settings drawer if caller has not wired onOpenSettings */}
-      {!onOpenSettings && fallbackSettingsOpen && (
-        <SettingsModal
-          open={fallbackSettingsOpen}
-          initialTab={fallbackSettingsTab}
-          onClose={() => setFallbackSettingsOpen(false)}
-          inMatch={false}
-          dailySpec={dailySpec}
-          streak={streak}
-          bestScore={bestScore}
-          rank={rank}
-          leaderboard={leaderboard}
-          hallOfFame={hallOfFame}
-          playerBases={playerBases}
-          career={careerProfile}
-          community={community}
-          aiModeLabel={aiModeLabel}
-          onRaidPlayerBase={onRaidPlayerBase}
-          onPlayCustomSpec={onPlayCustomSpec}
-          onCraftPrompt={onCraftPrompt}
-        />
-      )}
+        {/* Primary Battle Button */}
+        <button
+          type="button"
+          data-testid="war-room-play-daily"
+          className="pe-battle-cta pe-home-tabular"
+          onClick={() => onStartLevel(selectedLevel)}
+        >
+          <EmpireIcon name="swords" size={17} />
+          <span>
+            BATTLE — LEVEL {selectedLevel}
+            {spec.isBossLevel ? ' (BOSS)' : ''}
+          </span>
+        </button>
+      </div>
     </div>
   );
 }

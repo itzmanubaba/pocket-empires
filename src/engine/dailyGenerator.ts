@@ -350,6 +350,9 @@ export function buildMapTiles(spec: SkirmishSpec): MapTile[] {
   // Gentle dirt road connecting Player TC courtyard toward central ford
   setSymmetric(tiles, 9, 11, 'road', 0);
   setSymmetric(tiles, 9, 10, 'road', 0);
+  if (spec.chokepointStyle === 'central_bridge') {
+    setSymmetric(tiles, 9, 8, 'road', 0);
+  }
 
   return tiles;
 }
