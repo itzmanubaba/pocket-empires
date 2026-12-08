@@ -261,6 +261,29 @@ const CAMPAIGN_HOME_CSS = `
 .pe-battle-cta:active {
   transform: translateY(2px);
 }
+@media (max-height: 680px) {
+  .pe-home-overlay {
+    padding: 8px 10px;
+  }
+  .pe-home-stack {
+    gap: 6px;
+  }
+  .pe-campaign-panel {
+    padding: 8px 10px;
+    gap: 6px;
+  }
+  .pe-level-tile {
+    padding: 5px 2px 4px;
+  }
+  .pe-brief-card {
+    padding: 7px 10px;
+    gap: 4px;
+  }
+  .pe-battle-cta {
+    padding: 11px 14px;
+    font-size: 13.5px;
+  }
+}
 `;
 
 export function WarRoomScreen({
@@ -528,6 +551,52 @@ export function WarRoomScreen({
               </span>
             </div>
 
+            {/* Level Unlock & Specialty Banner */}
+            {(spec.unlockBadge || spec.specialtyTitle) && (
+              <div
+                data-testid="campaign-specialty-badge"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  padding: '3px 8px',
+                  borderRadius: '8px',
+                  background: spec.unlockBadge
+                    ? 'linear-gradient(90deg, rgba(234, 88, 12, 0.34) 0%, rgba(217, 119, 6, 0.22) 100%)'
+                    : 'rgba(30, 41, 59, 0.65)',
+                  border: `1px solid ${
+                    spec.unlockBadge ? 'rgba(253, 224, 71, 0.62)' : 'rgba(148, 163, 184, 0.3)'
+                  }`,
+                  fontSize: '10.5px',
+                  fontWeight: 800,
+                  color: spec.unlockBadge ? '#fef08a' : '#fde68a',
+                  minWidth: 0,
+                }}
+              >
+                <EmpireIcon
+                  name={
+                    spec.unlockBadge?.includes('DRAGON') || spec.specialtyRule?.includes('dragon')
+                      ? 'dragon'
+                      : spec.unlockBadge
+                        ? 'star'
+                        : 'flame'
+                  }
+                  size={12}
+                />
+                <span
+                  style={{
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {spec.unlockBadge
+                    ? `${spec.unlockBadge} · ${spec.specialtyTitle ?? ''}`
+                    : `Specialty: ${spec.specialtyTitle}`}
+                </span>
+              </div>
+            )}
+
             {/* Player Civ vs CPU Rival */}
             <div
               style={{
@@ -560,15 +629,19 @@ export function WarRoomScreen({
               </span>
             </div>
 
-            {/* 1-Line Fast Tactical Directive */}
+            {/* Level Specialty Rule & Fast Tactical Directive */}
             <div
               style={{
-                fontSize: '11px',
-                lineHeight: 1.32,
+                fontSize: '10.5px',
+                lineHeight: 1.28,
                 color: '#e2e8f0',
+                display: '-webkit-box',
+                WebkitLineClamp: 2,
+                WebkitBoxOrient: 'vertical',
+                overflow: 'hidden',
               }}
             >
-              {spec.tacticalHint}
+              {spec.specialtySummary ?? spec.tacticalHint}
             </div>
 
             {levelRecord && levelRecord.bestTimeSec !== null && (

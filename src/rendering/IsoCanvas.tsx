@@ -4,6 +4,7 @@ import {
   BUILDINGS,
   UNITS,
   type BiomeDef,
+  type BlastEffect,
   type Building,
   type BuildingKind,
   type FogState,
@@ -2144,20 +2145,26 @@ function drawUnit(
   animSec: number,
   carryingRelic = false,
   hitFlash = false,
+  warCryActive = false,
 ) {
   const { wx, wy } = tileToWorld(u.x, u.y);
   const pal = TEAM_PALETTES[u.team];
-  const isMounted = u.kind === 'knight' || u.kind === 'scout';
-  const isSiege = u.kind === 'trebuchet';
+  const isFlying = u.kind === 'dragon';
+  const isGiant = u.kind === 'war_elephant';
+  const isMounted = u.kind === 'knight' || u.kind === 'scout' || isGiant;
+  const isSiege = u.kind === 'trebuchet' || u.kind === 'ballista';
   const isMoving = u.path.length > 0 || u.order.type === 'move';
   const stride = Math.sin(u.animPhase * 1.4);
-  const bob = isSiege
-    ? isMoving
-      ? Math.abs(Math.sin(u.animPhase * 2.3)) * 0.55
-      : 0
-    : isMoving
-      ? Math.abs(stride) * 1.6
-      : Math.sin(animSec * 2.5 + u.id) * 0.4;
+  const hoverLift = isFlying ? 19 + Math.sin(animSec * 4.4 + u.id * 1.1) * 2.8 : 0;
+  const bob = isFlying
+    ? 0
+    : isSiege
+      ? isMoving
+        ? Math.abs(Math.sin(u.animPhase * 2.3)) * 0.55
+        : 0
+      : isMoving
+        ? Math.abs(stride) * 1.6
+        : Math.sin(animSec * 2.5 + u.id) * 0.4;
   const actionSwing =
     u.attackTimer > 0
       ? Math.sin(u.attackTimer * 14) * 4
@@ -2194,10 +2201,28 @@ function drawUnit(
     ctx.stroke();
   }
 
+  // 1b. Royal War-Horn golden haste ring under buffed player military units
+  if (warCryActive && u.team === 'player' && u.kind !== 'villager') {
+    const hastePulse = 0.55 + 0.35 * Math.sin(animSec * 7 + u.id);
+    ctx.strokeStyle = `rgba(251, 191, 36, ${hastePulse.toFixed(2)})`;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.ellipse(
+      wx,
+      wy,
+      isFlying || isGiant ? 15 : isMounted ? 12.5 : 9.8,
+      isFlying || isGiant ? 7.5 : isMounted ? 6.2 : 4.9,
+      0,
+      0,
+      Math.PI * 2,
+    );
+    ctx.stroke();
+  }
+
   // 2. Classic AoE II bright green selection ring under selected player units
   if (selected && u.team === 'player') {
-    const rx = isSiege ? 15.5 : isMounted ? 12.5 : 9.5;
-    const ry = isSiege ? 8.0 : isMounted ? 6.4 : 4.9;
+    const rx = isFlying || isGiant || isSiege ? 15.5 : isMounted ? 12.5 : 9.5;
+    const ry = isFlying || isGiant || isSiege ? 8.0 : isMounted ? 6.4 : 4.9;
     ctx.fillStyle = 'rgba(34, 197, 94, 0.18)';
     ctx.beginPath();
     ctx.ellipse(wx, wy, rx + 1.5, ry + 0.8, 0, 0, Math.PI * 2);
@@ -2210,14 +2235,14 @@ function drawUnit(
     ctx.stroke();
   }
 
-  // 3. Soft elliptical ground shadow
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
+  // 3. Soft elliptical ground shadow (flying Fire Dragon casts an airborne winged shadow on river/ground!)
+  ctx.fillStyle = isFlying ? 'rgba(0, 0, 0, 0.26)' : 'rgba(0, 0, 0, 0.34)';
   ctx.beginPath();
   ctx.ellipse(
     wx,
     wy + 1,
-    isSiege ? 14.5 : isMounted ? 10.5 : 7.2,
-    isSiege ? 7.2 : isMounted ? 5.2 : 3.6,
+    isFlying ? 15.5 : isGiant || isSiege ? 14.5 : isMounted ? 10.5 : 7.2,
+    isFlying ? 7.6 : isGiant || isSiege ? 7.2 : isMounted ? 5.2 : 3.6,
     0,
     0,
     Math.PI * 2,
@@ -2226,7 +2251,7 @@ function drawUnit(
 
   // 4. Facing-oriented unit sprite body
   ctx.save();
-  ctx.translate(wx, wy - bob);
+  ctx.translate(wx, wy - bob - hoverLift);
   ctx.scale(u.facing >= 0 ? 1 : -1, 1);
 
   if (u.kind === 'villager') {
@@ -2855,15 +2880,370 @@ function drawUnit(
     // 7. Near-side spoked iron-rimmed oak wheels
     drawSiegeWheel(-8.8, -2.2, 3.35, false);
     drawSiegeWheel(8.8, -2.2, 3.35, false);
+  } else if (u.kind === 'ballista') {
+    // Scorpion Ballista: wheeled oak carriage, heavy curved torsion bow arms, taut steel cord & armor-piercing bolt
+    ctx.fillStyle = '#475569';
+    ctx.beginPath();
+    ctx.arc(-5.6, -2.6, 2.8, 0, Math.PI * 2);
+    ctx.arc(5.4, -2.6, 2.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#b47b38';
+    ctx.beginPath();
+    ctx.arc(-5.6, -2.6, 1.8, 0, Math.PI * 2);
+    ctx.arc(5.4, -2.6, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Angled oak stock & tripod frame
+    ctx.strokeStyle = '#78350f';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(-8.5, -5.5);
+    ctx.lineTo(10.5, -10.8);
+    ctx.moveTo(-1.2, -7.2);
+    ctx.lineTo(-4.2, -1.5);
+    ctx.moveTo(2.4, -8.2);
+    ctx.lineTo(4.6, -1.5);
+    ctx.stroke();
+
+    // Team armored mantlet shield plate
+    ctx.fillStyle = pal.main;
+    ctx.strokeStyle = pal.trim;
+    ctx.lineWidth = 1.0;
+    ctx.beginPath();
+    ctx.roundRect(-2.4, -13.2, 6.2, 6.4, 1.4);
+    ctx.fill();
+    ctx.stroke();
+
+    // Torsion coils & twin curved bow arms
+    ctx.strokeStyle = '#d97706';
+    ctx.lineWidth = 2.3;
+    ctx.beginPath();
+    ctx.moveTo(6.8, -10.2);
+    ctx.quadraticCurveTo(3.5, -18.5, -2.2, -17.6);
+    ctx.moveTo(6.8, -10.2);
+    ctx.quadraticCurveTo(8.2, -4.6, 2.2, -3.4);
+    ctx.stroke();
+
+    // Bowstring + gleaming steel armor-piercing bolt
+    const drawBack = u.attackTimer > 0 ? 1.5 : -2.6;
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 1.0;
+    ctx.beginPath();
+    ctx.moveTo(-2.2, -17.6);
+    ctx.lineTo(drawBack, -9.2);
+    ctx.lineTo(2.2, -3.4);
+    ctx.stroke();
+
+    if (u.attackTimer <= 0.65) {
+      ctx.strokeStyle = '#f8fafc';
+      ctx.lineWidth = 1.7;
+      ctx.beginPath();
+      ctx.moveTo(-2.8, -9.2);
+      ctx.lineTo(14.5, -12.2);
+      ctx.stroke();
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.moveTo(16.8, -12.7);
+      ctx.lineTo(13.2, -14.1);
+      ctx.lineTo(13.7, -10.6);
+      ctx.closePath();
+      ctx.fill();
+    }
+  } else if (u.kind === 'war_elephant') {
+    // Towering Armored War Elephant: 4 pillar legs, slate-grey hide, flapping ear, trunk, curved ivory tusks & royal howdah!
+    ctx.strokeStyle = '#475569';
+    ctx.lineWidth = 3.4;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-7.6, -8);
+    ctx.lineTo(-8.4 + stride * 2.1, 0);
+    ctx.moveTo(-2.8, -8);
+    ctx.lineTo(-2.2 - stride * 1.9, 0);
+    ctx.moveTo(3.4, -8);
+    ctx.lineTo(2.8 + stride * 1.9, 0);
+    ctx.moveTo(7.8, -8);
+    ctx.lineTo(8.5 - stride * 2.1, 0);
+    ctx.stroke();
+
+    // Massive slate-grey war elephant body & domed head
+    ctx.fillStyle = '#64748b';
+    ctx.beginPath();
+    ctx.ellipse(-1.2, -13.2, 12.2, 7.6, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.beginPath();
+    ctx.ellipse(-1.4, -15.4, 9.8, 4.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Team war-caparison blanket trimmed in gold
+    ctx.fillStyle = pal.main;
+    ctx.strokeStyle = pal.trim;
+    ctx.lineWidth = 1.15;
+    ctx.beginPath();
+    ctx.roundRect(-8.4, -18.2, 12.8, 8.6, 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Royal wooden & gold Howdah turret on elephant back + rider crest
+    ctx.fillStyle = '#78350f';
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 1.1;
+    ctx.fillRect(-6.8, -25.4, 9.6, 7.2);
+    ctx.strokeRect(-6.8, -25.4, 9.6, 7.2);
+    ctx.fillStyle = pal.light;
+    ctx.fillRect(-5.6, -24.2, 7.2, 3.2);
+
+    // Elephant head, ear, swinging trunk & twin gleaming white ivory tusks!
+    const trunkSwing = actionSwing * 0.45 + Math.sin(animSec * 3.1 + u.id) * 0.9;
+    ctx.fillStyle = '#64748b';
+    ctx.beginPath();
+    ctx.arc(9.6, -15.2, 5.6, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Large ear
+    ctx.fillStyle = '#475569';
+    ctx.beginPath();
+    ctx.ellipse(5.8, -15.4, 3.2, 4.6, -0.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Golden armored chamfron forehead plate
+    ctx.fillStyle = '#f59e0b';
+    ctx.beginPath();
+    ctx.moveTo(10.8, -19.6);
+    ctx.lineTo(14.6, -15.4);
+    ctx.lineTo(11.4, -13.2);
+    ctx.closePath();
+    ctx.fill();
+
+    // Trunk
+    ctx.strokeStyle = '#64748b';
+    ctx.lineWidth = 3.0;
+    ctx.beginPath();
+    ctx.moveTo(13.6, -13.8);
+    ctx.quadraticCurveTo(17.4, -10.2, 15.8 + trunkSwing, -4.6);
+    ctx.stroke();
+
+    // Curved white ivory war-tusks!
+    ctx.strokeStyle = '#fefce8';
+    ctx.lineWidth = 2.1;
+    ctx.beginPath();
+    ctx.moveTo(12.2, -12.4);
+    ctx.quadraticCurveTo(17.2, -11.4, 19.6 + trunkSwing * 0.3, -15.6);
+    ctx.stroke();
+
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.arc(11.4, -15.8, 0.85, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (u.kind === 'hand_cannoneer') {
+    // Black-Powder Hand Cannoneer: steel breastplate, team surcoat, morion helm & smoking bronze hand-cannon!
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.moveTo(-2.2, -6);
+    ctx.lineTo(-2.7 + stride * 1.8, 0);
+    ctx.moveTo(2.2, -6);
+    ctx.lineTo(2.7 - stride * 1.8, 0);
+    ctx.stroke();
+
+    ctx.fillStyle = pal.dark;
+    ctx.beginPath();
+    ctx.roundRect(-4.8, -15.2, 9.6, 9.5, 2);
+    ctx.fill();
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillRect(-3.8, -14.6, 7.6, 5.4);
+    ctx.fillStyle = pal.main;
+    ctx.fillRect(-3.8, -9.2, 7.6, 3.4);
+
+    // Head + steel bombardier morion helm
+    ctx.fillStyle = '#fed7aa';
+    ctx.beginPath();
+    ctx.arc(0, -17.6, 3.0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#cbd5e1';
+    ctx.beginPath();
+    ctx.arc(0, -18.8, 3.9, Math.PI * 0.95, Math.PI * 0.05);
+    ctx.fill();
+
+    // Oak stock + heavy banded bronze hand-cannon barrel!
+    const recoil = u.attackTimer > 1.25 ? -1.8 : 0;
+    ctx.strokeStyle = '#78350f';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(-3.2 + recoil, -11.5);
+    ctx.lineTo(2.2 + recoil, -12.4);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#d97706';
+    ctx.lineWidth = 3.4;
+    ctx.beginPath();
+    ctx.moveTo(1.5 + recoil, -12.4);
+    ctx.lineTo(11.4 + recoil, -14.0);
+    ctx.stroke();
+
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(9.8 + recoil, -15.9, 2.2, 3.6);
+
+    // Muzzle flash spark when firing
+    if (u.attackTimer > 1.35) {
+      ctx.fillStyle = '#fde047';
+      ctx.beginPath();
+      ctx.arc(13.8, -14.2, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (u.kind === 'dragon') {
+    // Mythic Flying Fire Dragon: flapping bat-wings, sinuous spiked tail, armored magma scales,
+    // team saddle crest, golden horns, and blazing dragonfire jaw!
+    const wingFlap = Math.sin(animSec * 8.4 + u.id * 1.5) * 9.5;
+    const scaleDark = u.team === 'player' ? '#9a3412' : '#7f1d1d';
+    const scaleMain = u.team === 'player' ? '#ea580c' : '#dc2626';
+    const scaleBelly = '#fbbf24';
+    const wingMembrane = u.team === 'player' ? 'rgba(249, 115, 22, 0.88)' : 'rgba(185, 28, 28, 0.88)';
+
+    // 1. Far bat-wing flapping behind torso
+    ctx.fillStyle = scaleDark;
+    ctx.strokeStyle = '#1c1917';
+    ctx.lineWidth = 1.05;
+    ctx.beginPath();
+    ctx.moveTo(-1.5, -10.5);
+    ctx.lineTo(-8.5, -23.5 - wingFlap * 0.75);
+    ctx.lineTo(-16.5, -16.5 - wingFlap * 0.55);
+    ctx.lineTo(-9.5, -10.2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // 2. Sinuous spiked dragon tail & spade barb
+    const tailWave = Math.sin(animSec * 6.2 + u.id) * 2.4;
+    ctx.strokeStyle = scaleDark;
+    ctx.lineWidth = 3.4;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-8.2, -7.6);
+    ctx.quadraticCurveTo(-15.5, -6.2 + tailWave, -20.5, -10.4 - tailWave * 0.6);
+    ctx.stroke();
+
+    ctx.fillStyle = pal.light;
+    ctx.beginPath();
+    ctx.moveTo(-22.8, -11.2 - tailWave * 0.6);
+    ctx.lineTo(-19.2, -12.8 - tailWave * 0.6);
+    ctx.lineTo(-19.6, -8.8 - tailWave * 0.6);
+    ctx.closePath();
+    ctx.fill();
+
+    // Tucked rear & fore talons
+    ctx.strokeStyle = '#292524';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(-5.2, -4.2);
+    ctx.lineTo(-6.8, -0.4);
+    ctx.moveTo(4.2, -4.4);
+    ctx.lineTo(5.6, -0.8);
+    ctx.stroke();
+
+    // 3. Muscular scaled dragon body & golden armored underbelly
+    ctx.fillStyle = scaleMain;
+    ctx.strokeStyle = '#1c1917';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.ellipse(-0.8, -8.6, 10.6, 5.4, -0.1, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = scaleBelly;
+    ctx.beginPath();
+    ctx.ellipse(0.4, -5.8, 7.6, 2.2, -0.08, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Team heraldic dragonrider saddle crest
+    ctx.fillStyle = pal.main;
+    ctx.strokeStyle = pal.trim;
+    ctx.lineWidth = 1.0;
+    ctx.beginPath();
+    ctx.roundRect(-4.2, -13.8, 6.4, 3.8, 1.2);
+    ctx.fill();
+    ctx.stroke();
+
+    // 4. Arched neck, horned drake head & glowing ember jaw!
+    ctx.fillStyle = scaleMain;
+    ctx.beginPath();
+    ctx.moveTo(6.6, -10.6);
+    ctx.lineTo(12.8, -17.4);
+    ctx.lineTo(19.2, -14.8);
+    ctx.lineTo(17.8, -11.4);
+    ctx.lineTo(12.2, -11.8);
+    ctx.lineTo(8.4, -6.4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Twin swept-back ivory/gold dragon horns
+    ctx.strokeStyle = '#fde68a';
+    ctx.lineWidth = 1.7;
+    ctx.beginPath();
+    ctx.moveTo(12.8, -17.0);
+    ctx.lineTo(8.2, -21.2);
+    ctx.moveTo(11.6, -15.8);
+    ctx.lineTo(7.4, -18.8);
+    ctx.stroke();
+
+    // Fierce glowing golden dragon eye
+    ctx.fillStyle = '#fef08a';
+    ctx.beginPath();
+    ctx.arc(14.8, -15.0, 1.05, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Live flame jet from jaws when breathing fireballs (or subtle ember glow while prowling)
+    if (u.attackTimer > 0.75) {
+      ctx.fillStyle = '#f97316';
+      ctx.beginPath();
+      ctx.moveTo(18.6, -13.2);
+      ctx.lineTo(26.5, -15.6);
+      ctx.lineTo(24.2, -12.2);
+      ctx.lineTo(27.2, -9.8);
+      ctx.lineTo(18.2, -11.6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.arc(20.6, -12.6, 2.1, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.fillStyle = '#fde047';
+      ctx.beginPath();
+      ctx.arc(18.2, -12.6, 1.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 5. Foreground articulated bat-wing flapping dynamically!
+    const wingTipY = -24.5 + wingFlap;
+    ctx.fillStyle = wingMembrane;
+    ctx.strokeStyle = '#1c1917';
+    ctx.lineWidth = 1.15;
+    ctx.beginPath();
+    ctx.moveTo(1.2, -10.8);
+    ctx.lineTo(-4.8, wingTipY);
+    ctx.quadraticCurveTo(-8.6, wingTipY + 6.4, -14.2, wingTipY + 4.8);
+    ctx.quadraticCurveTo(-9.8, -11.5, -5.2, -8.8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Golden wing-thumb claw
+    ctx.fillStyle = '#fde047';
+    ctx.beginPath();
+    ctx.arc(-4.8, wingTipY, 1.35, 0, Math.PI * 2);
+    ctx.fill();
   }
 
   ctx.restore(); // end facing transform
 
   // 5. Overhead HP bar & Idle Villager '!' badge
-  const topOffset = isSiege ? 35 : isMounted ? 31 : 25;
+  const topOffset = isFlying ? 46 : isGiant || isSiege ? 35 : isMounted ? 31 : 25;
   const hpRatio = u.maxHp > 0 ? Math.max(0, Math.min(1, u.hp / u.maxHp)) : 1;
   if (selected || u.hp < u.maxHp || u.kind !== 'villager') {
-    const barW = isSiege ? 24 : isMounted ? 20 : 15;
+    const barW = isFlying || isGiant || isSiege ? 24 : isMounted ? 20 : 15;
     const barH = selected || u.hp < u.maxHp ? 3.2 : 2.2;
     const by = wy - topOffset - bob;
     ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
@@ -3550,10 +3930,16 @@ function drawProjectiles(
 
     const span = Math.hypot(end.wx - start.wx, end.wy - start.wy);
     const isBoulder = p.kind === 'boulder';
+    const isFireball = p.kind === 'fireball';
+    const isCannonball = p.kind === 'cannonball';
     const arcPeak = isBoulder
       ? Math.min(54, Math.max(42, span * 0.3))
-      : Math.min(34, Math.max(10, span * 0.22));
-    const liftStart = isBoulder || p.kind === 'bolt' ? 22 : 13;
+      : isFireball
+        ? Math.min(20, Math.max(6, span * 0.12))
+        : isCannonball
+          ? Math.min(14, Math.max(5, span * 0.09))
+          : Math.min(34, Math.max(10, span * 0.22));
+    const liftStart = isFireball ? 30 : isBoulder || p.kind === 'bolt' ? 22 : isCannonball ? 15 : 13;
     const liftEnd = isBoulder ? 10 : 11;
     const baseLift = liftStart + (liftEnd - liftStart) * t;
     const arcZ = Math.sin(t * Math.PI) * arcPeak + baseLift;
@@ -3562,6 +3948,85 @@ function drawProjectiles(
     const py = groundY - arcZ;
 
     ctx.save();
+    if (isFireball) {
+      // Blazing Dragon Fireball: glowing ground scorch shadow, trailing flame embers & white-hot magma core!
+      ctx.fillStyle = 'rgba(249, 115, 22, 0.24)';
+      ctx.beginPath();
+      ctx.ellipse(groundX, groundY, 5.5, 2.7, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      for (let k = 5; k >= 1; k--) {
+        const u = t - k * 0.045;
+        if (u <= 0) continue;
+        const ux = start.wx + (end.wx - start.wx) * u;
+        const uy = start.wy + (end.wy - start.wy) * u;
+        const uz = Math.sin(u * Math.PI) * arcPeak + (liftStart + (liftEnd - liftStart) * u);
+        const fade = 1 - k / 6;
+        ctx.fillStyle =
+          k <= 2
+            ? `rgba(251, 146, 60, ${(0.62 * fade).toFixed(2)})`
+            : `rgba(220, 38, 38, ${(0.45 * fade).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(ux, uy - uz, 2.2 + fade * 2.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.fillStyle = 'rgba(234, 88, 12, 0.45)';
+      ctx.beginPath();
+      ctx.arc(px, py, 7.6, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#f97316';
+      ctx.beginPath();
+      ctx.arc(px, py, 4.8, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.arc(px, py, 2.4, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+      continue;
+    }
+
+    if (isCannonball) {
+      // Black-Powder Iron Cannonball with gunpowder smoke puffs!
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+      ctx.beginPath();
+      ctx.ellipse(groundX, groundY, 3.8, 1.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      for (let k = 4; k >= 1; k--) {
+        const u = t - k * 0.045;
+        if (u <= 0) continue;
+        const ux = start.wx + (end.wx - start.wx) * u;
+        const uy = start.wy + (end.wy - start.wy) * u;
+        const uz = Math.sin(u * Math.PI) * arcPeak + (liftStart + (liftEnd - liftStart) * u);
+        const fade = 1 - k / 5;
+        ctx.fillStyle = `rgba(203, 213, 225, ${(0.44 * fade).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(ux, uy - uz, 1.8 + (1 - fade) * 2.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.fillStyle = '#1e293b';
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.arc(px, py, 3.3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#94a3b8';
+      ctx.beginPath();
+      ctx.arc(px - 1.0, py - 1.0, 1.1, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+      continue;
+    }
+
     if (isBoulder) {
       // High-arcing siege boulder: altitude-responsive ground shadow, parabolic smoke/dust trail & spinning faceted stone!
       const altSin = Math.sin(t * Math.PI);
@@ -3716,6 +4181,48 @@ function drawProjectiles(
       ctx.fillStyle = p.team === 'player' ? '#60a5fa' : '#f87171';
       ctx.fillRect(-len * 0.5 - 1, -1.4, 2.6, 2.8);
     }
+    ctx.restore();
+  }
+}
+
+function drawBlastEffects(
+  ctx: CanvasRenderingContext2D,
+  blasts: BlastEffect[] | undefined,
+  fog: FogState[],
+  mapSize: number,
+) {
+  if (!blasts || blasts.length === 0) return;
+  for (const b of blasts) {
+    const tx = Math.max(0, Math.min(mapSize - 1, Math.floor(b.x)));
+    const ty = Math.max(0, Math.min(mapSize - 1, Math.floor(b.y)));
+    if ((fog[ty * mapSize + tx] ?? 0) === 0) continue;
+
+    const prog = b.maxTtl > 0 ? Math.max(0, Math.min(1, 1 - b.ttl / b.maxTtl)) : 1;
+    const alpha = Math.max(0, 1 - prog);
+    const { wx, wy } = tileToWorld(b.x, b.y);
+    const rx = (0.35 + 0.65 * prog) * b.radius * Math.SQRT2 * (TILE_W / 2);
+    const ry = (0.35 + 0.65 * prog) * b.radius * Math.SQRT2 * (TILE_H / 2);
+
+    ctx.save();
+    ctx.globalAlpha = alpha * 0.42;
+    ctx.fillStyle = b.color;
+    ctx.beginPath();
+    ctx.ellipse(wx, wy, rx * 0.86, ry * 0.86, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.globalAlpha = alpha * 0.92;
+    ctx.strokeStyle = b.color;
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.ellipse(wx, wy, rx, ry, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.globalAlpha = alpha * 0.75;
+    ctx.strokeStyle = '#fef08a';
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.ellipse(wx, wy, rx * 0.62, ry * 0.62, 0, 0, Math.PI * 2);
+    ctx.stroke();
     ctx.restore();
   }
 }
@@ -4037,7 +4544,16 @@ function drawBuildingRallyAndRange(
     const playerAge = state.ages?.player ?? 1;
     for (const u of state.units) {
       if (!selSet.has(u.id) || u.team !== 'player' || u.hp <= 0) continue;
-      if (u.kind !== 'archer' && u.kind !== 'monk' && u.kind !== 'trebuchet') continue;
+      if (
+        u.kind !== 'archer' &&
+        u.kind !== 'monk' &&
+        u.kind !== 'trebuchet' &&
+        u.kind !== 'ballista' &&
+        u.kind !== 'dragon' &&
+        u.kind !== 'hand_cannoneer'
+      ) {
+        continue;
+      }
       const range = getEffectiveUnitStats(
         state.spec,
         'player',
@@ -4761,6 +5277,7 @@ export function IsoCanvas({
   const particlesRef = useRef<CombatParticle[]>([]);
   const traumaRef = useRef<number>(0);
   const shakeClockRef = useRef<number>(0);
+  const lastBlastIdRef = useRef<number>(0);
 
   const [isCompactViewport, setIsCompactViewport] = useState<boolean>(false);
 
@@ -4953,8 +5470,20 @@ export function IsoCanvas({
           if (state.fog[uty * state.mapSize + utx] !== 2) continue;
         }
         const { sx: usx, sy: usy } = tileToScreen(u.x, u.y, cam, w, h);
-        const bodyCy = usy - (u.kind === 'trebuchet' ? 15 : 12) * cam.zoom;
-        const extraR = u.kind === 'trebuchet' ? 5 : 0;
+        const bodyCy =
+          usy -
+          (u.kind === 'dragon'
+            ? 27
+            : u.kind === 'war_elephant' || u.kind === 'trebuchet'
+              ? 16
+              : 12) *
+            cam.zoom;
+        const extraR =
+          u.kind === 'dragon' || u.kind === 'war_elephant'
+            ? 7
+            : u.kind === 'trebuchet' || u.kind === 'ballista'
+              ? 5
+              : 0;
         const d = Math.hypot(sx - usx, sy - bodyCy);
         if (u.team === 'player') {
           if (d <= bestPlayerDist + extraR) {
@@ -5264,7 +5793,7 @@ export function IsoCanvas({
         const boxed = state.units.filter((u) => {
           if (u.team !== 'player' || u.hp <= 0) return false;
           const pos = tileToScreen(u.x, u.y, cam, w, h);
-          const cy = pos.sy - 12 * cam.zoom;
+          const cy = pos.sy - (u.kind === 'dragon' ? 27 : 12) * cam.zoom;
           return pos.sx >= minX && pos.sx <= maxX && cy >= minY && cy <= maxY;
         });
 
@@ -5586,6 +6115,7 @@ export function IsoCanvas({
         prevBuildingSnapRef.current.clear();
         unitHitFlashRef.current.clear();
         particlesRef.current.length = 0;
+        lastBlastIdRef.current = 0;
       }
       lastSeedRef.current = state.spec.seed;
       lastMatchTimeRef.current = state.timeSec;
@@ -5698,6 +6228,16 @@ export function IsoCanvas({
         }
       }
       prevBuildingSnapRef.current = nextBuildingMap;
+
+      if (state.blastEffects && state.blastEffects.length > 0) {
+        for (const bl of state.blastEffects) {
+          if (bl.id > lastBlastIdRef.current) {
+            lastBlastIdRef.current = bl.id;
+            spawnSparks(bl.x, bl.y, 8, ['#fef08a', '#f97316', bl.color], 1.25);
+            traumaRef.current = Math.min(1, traumaRef.current + (bl.radius >= 2 ? 0.42 : 0.2));
+          }
+        }
+      }
 
       // Decaying trauma camera shake (visual offset only, never mutates simulation or cam coords)
       let shakeOffsetX = 0;
@@ -5861,7 +6401,7 @@ export function IsoCanvas({
         }
         renderList.push({
           kind: 'unit',
-          depth: u.x + u.y,
+          depth: u.x + u.y + (u.kind === 'dragon' ? 1.15 : 0),
           unit: u,
         });
       }
@@ -5899,11 +6439,13 @@ export function IsoCanvas({
             animSec,
             carriedRelicUnitIds.has(item.unit.id),
             (unitHitFlashRef.current.get(item.unit.id) ?? 0) > nowMs,
+            (state.warCrySec ?? 0) > 0,
           );
         }
       }
 
-      // 5. Monk Golden WOLOLO Faith Beams, Projectiles, Combat Sparks, Rally Flags & Previews
+      // 5. Monk Golden WOLOLO Faith Beams, AoE Blast Rings, Projectiles, Combat Sparks, Rally Flags & Previews
+      drawBlastEffects(ctx, state.blastEffects, state.fog, state.mapSize);
       drawMonkWololoBeams(ctx, state.units, state.fog, state.mapSize, animSec);
       drawProjectiles(ctx, state.projectiles, state.fog, state.mapSize, animSec);
       stepAndDrawCombatParticles(ctx, particlesRef.current, dt);

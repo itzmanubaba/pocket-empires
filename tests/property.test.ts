@@ -515,8 +515,7 @@ describe('Property-Based Fuzz Suite (High-Trust Playbook Layer 3)', () => {
               u.team === 'player' &&
               u.hp > 0 &&
               u.kind !== 'monk' &&
-              u.kind !== 'archer' &&
-              u.kind !== 'trebuchet',
+              UNITS[u.kind].range <= 1.5,
           );
           if (enemyTc && striker) {
             for (const u of state.units) {
@@ -540,8 +539,7 @@ describe('Property-Based Fuzz Suite (High-Trust Playbook Layer 3)', () => {
               u.team === 'enemy' &&
               u.hp > 0 &&
               u.kind !== 'monk' &&
-              u.kind !== 'archer' &&
-              u.kind !== 'trebuchet',
+              UNITS[u.kind].range <= 1.5,
           );
           if (playerTc && raider) {
             for (const u of state.units) {

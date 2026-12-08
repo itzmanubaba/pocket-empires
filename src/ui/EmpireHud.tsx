@@ -2,15 +2,21 @@ import React, { useState } from 'react';
 import {
   BUILDINGS,
   CASTLE_AGE_COST,
+  ROYAL_ATTACKS,
   TAUNTS,
   UNITS,
   type BuildingKind,
   type GameMode,
   type Resources,
+  type RoyalAttackId,
   type SkirmishSpec,
   type TauntId,
   type UnitKind,
 } from '../types/rts.js';
+import {
+  getUnlockedRoyalAttacks,
+  isUnitUnlockedForSpec,
+} from '../engine/campaign.js';
 import {
   canAfford,
   getEffectiveBuildingCost,
@@ -58,6 +64,8 @@ export interface HudSnapshot {
   relicsTotal?: number;
   townBellActive?: boolean;
   townBellSec?: number;
+  warCrySec?: number;
+  attackCooldowns?: Partial<Record<RoyalAttackId, number>>;
   surgeActive?: boolean;
   ghostBreach?: { username: string; timeSec: number; tileX: number; tileY: number } | null;
   selectedBuilding?: SelectedBuildingInspector | null;
@@ -104,6 +112,7 @@ export interface EmpireHudProps {
   onFocusKeep?: () => void;
   onFocusGhostBreach?: () => void;
   onFilterSelectedKind?: (kind: UnitKind) => void;
+  onTriggerRoyalAttack?: (attackId: RoyalAttackId) => void;
 }
 
 type TrainCardVisual =
@@ -114,11 +123,15 @@ const TRAINABLE_UNITS: ReadonlyArray<{ kind: UnitKind; visual: TrainCardVisual }
   { kind: 'villager', visual: { type: 'empire', icon: 'villager' } },
   { kind: 'scout', visual: { type: 'empire', icon: 'scout' } },
   { kind: 'militia', visual: { type: 'empire', icon: 'swords' } },
-  { kind: 'pikeman', visual: { type: 'empire', icon: 'pikeman' } },
   { kind: 'archer', visual: { type: 'empire', icon: 'archer' } },
+  { kind: 'pikeman', visual: { type: 'empire', icon: 'pikeman' } },
   { kind: 'knight', visual: { type: 'empire', icon: 'knight' } },
+  { kind: 'ballista', visual: { type: 'empire', icon: 'ballista' } },
   { kind: 'monk', visual: { type: 'empire', icon: 'monk' } },
+  { kind: 'dragon', visual: { type: 'empire', icon: 'dragon' } },
   { kind: 'trebuchet', visual: { type: 'trebuchet' } },
+  { kind: 'war_elephant', visual: { type: 'empire', icon: 'war_elephant' } },
+  { kind: 'hand_cannoneer', visual: { type: 'empire', icon: 'hand_cannoneer' } },
 ];
 
 type BuildCardVisual =
@@ -947,8 +960,8 @@ const HUD_CSS = `
 }
 .pe-dock-floating {
   pointer-events: auto;
-  width: min(96vw, 620px);
-  max-width: min(96vw, 620px);
+  width: min(96vw, 668px);
+  max-width: min(96vw, 668px);
   margin: 0 auto calc(8px + env(safe-area-inset-bottom, 0px));
   padding: 6px 8px;
   border-radius: 18px;
@@ -1028,6 +1041,54 @@ const HUD_CSS = `
   background: rgba(220, 38, 38, 0.55);
   border-color: rgba(252, 165, 165, 0.6);
   color: #fef2f2;
+}
+.pe-attack-strip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.pe-attack-strip::-webkit-scrollbar {
+  display: none;
+}
+.pe-attack-pill {
+  cursor: pointer;
+  flex-shrink: 0;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(251, 146, 60, 0.68);
+  background: linear-gradient(135deg, rgba(234, 88, 12, 0.45) 0%, rgba(180, 83, 9, 0.42) 100%);
+  color: #fffbeb;
+  font-size: 10.5px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  box-shadow: 0 2px 10px rgba(234, 88, 12, 0.24);
+  transition: transform 0.08s ease, filter 0.12s ease, opacity 0.12s ease;
+}
+.pe-attack-pill:hover:not(:disabled) {
+  filter: brightness(1.12);
+  border-color: #fde047;
+}
+.pe-attack-pill:active:not(:disabled) {
+  transform: scale(0.96);
+}
+.pe-attack-pill:disabled {
+  cursor: default;
+  opacity: 0.56;
+  background: rgba(15, 23, 42, 0.52);
+  border-color: rgba(148, 163, 184, 0.28);
+  box-shadow: none;
+}
+.pe-attack-pill-active {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.68) 0%, rgba(217, 119, 6, 0.58) 100%);
+  border-color: #fef08a;
+  box-shadow: 0 0 12px rgba(251, 191, 36, 0.45);
 }
 .pe-micro-pill-demolish-active {
   background: linear-gradient(
@@ -1234,11 +1295,15 @@ const UNIT_ROLE_HINTS: Record<UnitKind, string> = {
   villager: 'Gather & Build',
   scout: 'Fast Recon',
   militia: '2× vs Buildings',
-  pikeman: '3× vs Cavalry',
+  pikeman: '3× vs Cav & Drakes',
   archer: 'Ranged Volley',
   knight: 'Crushes Archers',
+  ballista: '2.3× vs Dragons & Cav',
   monk: 'Wololo Faith + Heal',
+  dragon: 'Flies + AoE Fireballs',
   trebuchet: '90 Siege Range',
+  war_elephant: 'Trample + 2.1× Siege',
+  hand_cannoneer: 'AoE Cannon Blast',
 };
 
 const UNIT_COUNTER_TAGS: Record<UnitKind, string> = {
@@ -1248,8 +1313,12 @@ const UNIT_COUNTER_TAGS: Record<UnitKind, string> = {
   pikeman: '3× vs Cav',
   archer: 'Ranged',
   knight: 'Charger',
+  ballista: 'Anti-Drake',
   monk: 'Wololo',
+  dragon: 'Fly+Fire',
   trebuchet: '90 Siege',
+  war_elephant: 'Trample',
+  hand_cannoneer: 'AoE Shot',
 };
 
 export function EmpireHud({
@@ -1292,6 +1361,7 @@ export function EmpireHud({
   onFocusKeep,
   onFocusGhostBreach,
   onFilterSelectedKind,
+  onTriggerRoyalAttack,
 }: EmpireHudProps) {
   const [preferredDockMode, setPreferredDockMode] = useState<'train' | 'build'>(
     mode === 'base_builder' ? 'build' : 'train',
@@ -1753,6 +1823,25 @@ export function EmpireHud({
               </div>
             )}
 
+            {spec.campaignLevel && spec.specialtyTitle && (
+              <div
+                data-testid="hud-specialty-pill"
+                className="pe-horse-buff-badge"
+                title={spec.specialtySummary ?? spec.specialtyTitle}
+                style={{
+                  background: 'rgba(124, 45, 18, 0.56)',
+                  borderColor: 'rgba(251, 146, 60, 0.6)',
+                  color: '#fed7aa',
+                }}
+              >
+                <EmpireIcon
+                  name={spec.specialtyRule?.includes('dragon') ? 'dragon' : 'flame'}
+                  size={11}
+                />
+                <span>{spec.specialtyTitle}</span>
+              </div>
+            )}
+
             {playerAge === 1 ? (
               <button
                 type="button"
@@ -1993,6 +2082,73 @@ export function EmpireHud({
             </div>
           )}
 
+        {/* Tactical Royal Attacks Bar (Unlocked one-tap abilities + next unlock preview) */}
+        {!isBaseBuilder &&
+          spec.campaignLevel !== undefined &&
+          (() => {
+            const unlockedSpecs = getUnlockedRoyalAttacks(spec);
+            const unlockedIdSet = new Set(unlockedSpecs.map((a) => a.id));
+            const allOrder: readonly RoyalAttackId[] = [
+              'arrow_volley',
+              'war_cry',
+              'greek_fire',
+              'dragon_strike',
+            ];
+            const nextLockedId = allOrder.find((id) => !unlockedIdSet.has(id));
+            return (
+              <div data-testid="hud-royal-attacks" className="pe-attack-strip pe-hud-tabular">
+                {unlockedSpecs.map((atk) => {
+                  const atkId = atk.id;
+                  const cd = snapshot.attackCooldowns?.[atkId] ?? 0;
+                  const warCryLive = atkId === 'war_cry' && (snapshot.warCrySec ?? 0) > 0;
+                  const ready = cd <= 0.05;
+                  return (
+                    <button
+                      key={atkId}
+                      type="button"
+                      data-testid={`hud-attack-${atkId}`}
+                      disabled={!ready}
+                      className={`pe-attack-pill ${warCryLive ? 'pe-attack-pill-active' : ''}`}
+                      title={`${atk.name} [${atk.hotkey}] — ${atk.description}`}
+                      onClick={() => onTriggerRoyalAttack?.(atkId)}
+                    >
+                      <EmpireIcon name={atkId} size={12} />
+                      <span>{atk.shortName}</span>
+                      <span
+                        style={{
+                          fontSize: '9.5px',
+                          color: warCryLive ? '#fef08a' : ready ? '#fde047' : '#cbd5e1',
+                        }}
+                      >
+                        {warCryLive
+                          ? `+30% ${Math.ceil(snapshot.warCrySec ?? 0)}s`
+                          : ready
+                            ? `[${atk.hotkey}]`
+                            : `${Math.ceil(cd)}s`}
+                      </span>
+                    </button>
+                  );
+                })}
+
+                {nextLockedId && (
+                  <button
+                    type="button"
+                    disabled
+                    data-testid={`hud-attack-locked-${nextLockedId}`}
+                    className="pe-attack-pill"
+                    title={`${ROYAL_ATTACKS[nextLockedId].name} — Unlocks at Campaign Level ${ROYAL_ATTACKS[nextLockedId].unlockLevel}`}
+                  >
+                    <EmpireIcon name={nextLockedId} size={11} />
+                    <span>
+                      {ROYAL_ATTACKS[nextLockedId].shortName} · Lv.
+                      {ROYAL_ATTACKS[nextLockedId].unlockLevel}
+                    </span>
+                  </button>
+                )}
+              </div>
+            );
+          })()}
+
         {/* Slim Top Row of Micro-Pills */}
         <div className="pe-dock-top-row">
           <div className="pe-squad-strip">
@@ -2125,14 +2281,16 @@ export function EmpireHud({
               const unitSpec = UNITS[kind];
               const reqBuilding = unitSpec.trainedAt;
               const hasBuilding = (snapshot.ownedBuildings[reqBuilding] ?? 0) > 0;
+              const unlockedInCampaign = isUnitUnlockedForSpec(spec, kind);
               const requiresAge2 = Boolean(unitSpec.requiresCastleAge);
-              const hasPrereq = (!requiresAge2 || playerAge >= 2) && hasBuilding;
+              const hasPrereq = unlockedInCampaign && (!requiresAge2 || playerAge >= 2) && hasBuilding;
               const cost = getEffectiveUnitCost(spec, 'player', kind);
               const affordable = canAfford(snapshot.resources, cost);
               const queued = snapshot.unitQueues[kind] ?? 0;
               const disabled = !hasPrereq || !affordable || popCapped;
-              const lockLabel =
-                kind === 'trebuchet'
+              const lockLabel = !unlockedInCampaign
+                ? `Lv.${unitSpec.campaignUnlockLevel ?? 1}`
+                : kind === 'trebuchet'
                   ? 'Castle Age + Tower'
                   : BUILDINGS[reqBuilding].shortName;
 

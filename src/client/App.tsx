@@ -24,6 +24,7 @@ import {
   cmdRingTownBell,
   cmdSetRallyPoint,
   cmdTrainUnit,
+  cmdTriggerRoyalAttack,
   cmdTriggerTaunt,
   computeScoreSummary,
   countTamedHorses,
@@ -35,6 +36,7 @@ import IsoCanvas from '../rendering/IsoCanvas.js';
 import type {
   BuildingKind,
   GameState,
+  RoyalAttackId,
   SkirmishSpec,
   TauntId,
   UnitKind,
@@ -193,6 +195,8 @@ function makeSnapshot(
     relicsTotal,
     townBellActive: townBellSec > 0,
     townBellSec,
+    warCrySec: state.warCrySec ?? 0,
+    attackCooldowns: state.attackCooldowns ? { ...state.attackCooldowns } : undefined,
     surgeActive: Boolean(state.surgeActive),
     selectedBuilding,
     selectedUnitGroups,
@@ -558,7 +562,13 @@ export default function App() {
         } else if (e.key === '4') {
           chosenIds = st.units
             .filter(
-              (u) => u.team === 'player' && u.hp > 0 && (u.kind === 'knight' || u.kind === 'scout'),
+              (u) =>
+                u.team === 'player' &&
+                u.hp > 0 &&
+                (u.kind === 'knight' ||
+                  u.kind === 'scout' ||
+                  u.kind === 'dragon' ||
+                  u.kind === 'war_elephant'),
             )
             .map((u) => u.id);
         }
@@ -625,6 +635,21 @@ export default function App() {
       if (cmdAdvanceAge(st, 'player')) {
         flushStateSounds(st.soundEvents);
         setSnapshot(makeSnapshot(st, selectedBuildingIdRef.current, selectedUnitIdsRef.current));
+      }
+    } else if (['c', 'v', 'n', 'm'].includes(e.key.toLowerCase())) {
+      const attackKeyMap: Record<string, RoyalAttackId> = {
+        c: 'arrow_volley',
+        v: 'war_cry',
+        n: 'greek_fire',
+        m: 'dragon_strike',
+      };
+      const atkId = attackKeyMap[e.key.toLowerCase()];
+      if (atkId) {
+        unlockAudio();
+        if (cmdTriggerRoyalAttack(st, atkId)) {
+          flushStateSounds(st.soundEvents);
+          setSnapshot(makeSnapshot(st, selectedBuildingIdRef.current, selectedUnitIdsRef.current));
+        }
       }
     } else {
       const buildMap: Record<string, BuildingKind> = {
@@ -795,6 +820,15 @@ export default function App() {
     }
   };
 
+  const handleTriggerRoyalAttack = (attackId: RoyalAttackId) => {
+    unlockAudio();
+    const st = stateRef.current;
+    if (cmdTriggerRoyalAttack(st, attackId)) {
+      flushStateSounds(st.soundEvents);
+      setSnapshot(makeSnapshot(st, selectedBuildingIdRef.current, selectedUnitIds));
+    }
+  };
+
   const handleTaunt = (id: TauntId) => {
     unlockAudio();
     playTauntSound(id);
@@ -935,6 +969,7 @@ export default function App() {
               flushStateSounds(stateRef.current.soundEvents);
             }}
             onTrainUnit={handleTrainUnit}
+            onTriggerRoyalAttack={handleTriggerRoyalAttack}
             onSelectPlacement={(kind) => {
               unlockAudio();
               if (kind !== null) {

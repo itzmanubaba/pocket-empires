@@ -23,6 +23,9 @@ function formatMmSs(totalSec: number): string {
 }
 
 function strategyIconFor(label: string): EmpireIconName {
+  if (label.includes('Dragon')) return 'dragon';
+  if (label.includes('Black-Powder')) return 'hand_cannoneer';
+  if (label.includes('War-Beast')) return 'war_elephant';
   if (label.includes('Wololo')) return 'wololo';
   if (label.includes('Relic')) return 'relic';
   if (label.includes('Cavalry')) return 'knight';

@@ -98,7 +98,47 @@ export type UnitKind =
   | 'archer'
   | 'knight'
   | 'monk'
-  | 'trebuchet';
+  | 'trebuchet'
+  | 'ballista'
+  | 'hand_cannoneer'
+  | 'war_elephant'
+  | 'dragon';
+
+export type RoyalAttackId =
+  | 'arrow_volley'
+  | 'war_cry'
+  | 'greek_fire'
+  | 'dragon_strike';
+
+export interface RoyalAttackSpec {
+  id: RoyalAttackId;
+  name: string;
+  shortName: string;
+  hotkey: string;
+  unlockLevel: number;
+  cooldownSec: number;
+  radius: number;
+  unitDamage: number;
+  buildingDamage: number;
+  description: string;
+}
+
+export type CampaignSpecialtyId =
+  | 'vanguard_steel'
+  | 'fletcher_longbows'
+  | 'sky_volley'
+  | 'halberd_wall'
+  | 'heavy_lances'
+  | 'war_horn_fury'
+  | 'piercing_ballista'
+  | 'sacred_wololo'
+  | 'dragon_awakening'
+  | 'greek_naphtha'
+  | 'royal_trebuchets'
+  | 'elephant_stampede'
+  | 'black_powder'
+  | 'dragon_skies'
+  | 'blitz_warchest';
 
 export interface BuildingCostSpec {
   kind: BuildingKind;
@@ -133,6 +173,10 @@ export interface UnitSpec {
   bonusVs?: 'cavalry' | 'building' | 'infantry';
   bonusMultiplier?: number;
   requiresCastleAge?: boolean;
+  flying?: boolean;
+  splashRadius?: number;
+  campaignUnlockLevel?: number;
+  projectileKind?: 'arrow' | 'bolt' | 'boulder' | 'fireball' | 'cannonball';
   description: string;
 }
 
@@ -196,7 +240,7 @@ export interface Unit {
 export interface Projectile {
   id: number;
   team: Team;
-  kind: 'arrow' | 'bolt' | 'heal' | 'boulder';
+  kind: 'arrow' | 'bolt' | 'heal' | 'boulder' | 'fireball' | 'cannonball';
   fromX: number;
   fromY: number;
   toX: number;
@@ -204,9 +248,20 @@ export interface Projectile {
   progress: number; // 0..1
   speed: number;
   damage: number;
+  splashRadius?: number;
   targetUnitId?: number;
   targetBuildingId?: number;
   targetBoarId?: number;
+}
+
+export interface BlastEffect {
+  id: number;
+  x: number;
+  y: number;
+  radius: number;
+  color: string;
+  ttl: number;
+  maxTtl: number;
 }
 
 export interface FloatingCallout {
@@ -255,6 +310,12 @@ export interface SkirmishSpec {
   isBossLevel?: boolean;
   battleLimitSec?: number;
   tacticalHint?: string;
+  specialtyTitle?: string;
+  specialtySummary?: string;
+  specialtyRule?: CampaignSpecialtyId;
+  unlockBadge?: string;
+  startingPlayerUnits?: UnitKind[];
+  startingEnemyUnits?: UnitKind[];
 }
 
 export type FogState = 0 | 1 | 2; // 0 unexplored, 1 explored shroud, 2 currently visible
@@ -279,6 +340,9 @@ export type SoundEventKind =
   | 'relic_capture'
   | 'town_bell'
   | 'rally_set'
+  | 'dragon_roar'
+  | 'cannon_boom'
+  | 'spell_cast'
   | 'victory'
   | 'defeat';
 
@@ -398,6 +462,9 @@ export interface GameState {
   suddenDeathWarned?: boolean;
   warchestTimer?: number;
   surgeActive?: boolean;
+  warCrySec?: number;
+  attackCooldowns?: Partial<Record<RoyalAttackId, number>>;
+  blastEffects?: BlastEffect[];
   ghostBreach?: {
     username: string;
     timeSec: number;
@@ -758,6 +825,7 @@ export const UNITS: Record<UnitKind, UnitSpec> = {
     range: 1.05,
     attackCooldownSec: 1.2,
     vision: 4.2,
+    campaignUnlockLevel: 1,
     description: 'Gathers Wood, Food, Gold & erects buildings.',
   },
   scout: {
@@ -773,6 +841,7 @@ export const UNITS: Record<UnitKind, UnitSpec> = {
     range: 1.08,
     attackCooldownSec: 1.1,
     vision: 5.8,
+    campaignUnlockLevel: 1,
     description: 'Swift light rider with wide line-of-sight.',
   },
   militia: {
@@ -790,6 +859,7 @@ export const UNITS: Record<UnitKind, UnitSpec> = {
     vision: 4.0,
     bonusVs: 'building',
     bonusMultiplier: 2.0,
+    campaignUnlockLevel: 1,
     description: 'Sturdy swordsman with 2× siege damage vs buildings.',
   },
   pikeman: {
@@ -807,7 +877,8 @@ export const UNITS: Record<UnitKind, UnitSpec> = {
     vision: 4.0,
     bonusVs: 'cavalry',
     bonusMultiplier: 3.0,
-    description: 'Anti-cavalry halberdier (3× damage vs Knights & Scouts).',
+    campaignUnlockLevel: 4,
+    description: 'Anti-cavalry halberdier (3× damage vs Knights, Elephants & Dragons).',
   },
   archer: {
     kind: 'archer',
@@ -824,7 +895,9 @@ export const UNITS: Record<UnitKind, UnitSpec> = {
     vision: 5.2,
     bonusVs: 'infantry',
     bonusMultiplier: 1.35,
-    description: 'Ranged volley unit; counters Infantry & Monks from afar.',
+    campaignUnlockLevel: 2,
+    projectileKind: 'arrow',
+    description: 'Ranged volley unit; counters Infantry, Monks & Dragons from afar.',
   },
   knight: {
     kind: 'knight',
@@ -839,7 +912,27 @@ export const UNITS: Record<UnitKind, UnitSpec> = {
     range: 1.15,
     attackCooldownSec: 1.1,
     vision: 4.6,
+    campaignUnlockLevel: 5,
     description: 'Heavy armored charger; crushes Archers and batters Town Centers.',
+  },
+  ballista: {
+    kind: 'ballista',
+    name: 'Scorpion Ballista',
+    shortName: 'Ballista',
+    trainedAt: 'archery_range',
+    cost: { wood: 60, gold: 45 },
+    trainTimeSec: 6.5,
+    maxHp: 78,
+    speed: 1.95,
+    damage: 20,
+    range: 5.4,
+    attackCooldownSec: 1.55,
+    vision: 5.8,
+    bonusVs: 'cavalry',
+    bonusMultiplier: 2.3,
+    campaignUnlockLevel: 10,
+    projectileKind: 'bolt',
+    description: 'Heavy siege crossbow firing armor-piercing bolts (2.3× vs Cavalry & Dragons!).',
   },
   monk: {
     kind: 'monk',
@@ -854,7 +947,27 @@ export const UNITS: Record<UnitKind, UnitSpec> = {
     range: 5.0,
     attackCooldownSec: 1.5,
     vision: 5.2,
+    campaignUnlockLevel: 12,
     description: 'Heals nearby allies & chants WOLOLO to convert enemy soldiers!',
+  },
+  dragon: {
+    kind: 'dragon',
+    name: 'Fire Dragon',
+    shortName: 'Dragon',
+    trainedAt: 'watchtower',
+    cost: { food: 90, gold: 95 },
+    trainTimeSec: 8.0,
+    maxHp: 215,
+    speed: 2.85,
+    damage: 30,
+    range: 3.3,
+    attackCooldownSec: 1.45,
+    vision: 6.4,
+    flying: true,
+    splashRadius: 1.35,
+    campaignUnlockLevel: 15,
+    projectileKind: 'fireball',
+    description: 'Mythic winged drake! Flies straight over rivers & walls breathing explosive fireballs!',
   },
   trebuchet: {
     kind: 'trebuchet',
@@ -872,7 +985,97 @@ export const UNITS: Record<UnitKind, UnitSpec> = {
     bonusVs: 'building',
     bonusMultiplier: 3.2,
     requiresCastleAge: true,
-    description: 'Castle Age siege engine: outranges Towers & hurls 90-damage boulders to shatter Stone Walls and Keeps!',
+    campaignUnlockLevel: 20,
+    projectileKind: 'boulder',
+    description: 'Castle Age siege engine: outranges Towers & hurls 90-damage boulders to shatter Keeps!',
+  },
+  war_elephant: {
+    kind: 'war_elephant',
+    name: 'War Elephant',
+    shortName: 'Elephant',
+    trainedAt: 'stable',
+    cost: { food: 95, gold: 70 },
+    trainTimeSec: 7.8,
+    maxHp: 265,
+    speed: 1.85,
+    damage: 22,
+    range: 1.25,
+    attackCooldownSec: 1.35,
+    vision: 4.8,
+    bonusVs: 'building',
+    bonusMultiplier: 2.1,
+    splashRadius: 1.15,
+    campaignUnlockLevel: 24,
+    description: 'Towering armored war-beast with trample cleave & 2.1× siege crush vs buildings!',
+  },
+  hand_cannoneer: {
+    kind: 'hand_cannoneer',
+    name: 'Hand Cannoneer',
+    shortName: 'Cannoneer',
+    trainedAt: 'barracks',
+    cost: { food: 55, gold: 55 },
+    trainTimeSec: 6.4,
+    maxHp: 68,
+    speed: 2.1,
+    damage: 24,
+    range: 4.1,
+    attackCooldownSec: 1.65,
+    vision: 5.2,
+    splashRadius: 1.25,
+    campaignUnlockLevel: 32,
+    projectileKind: 'cannonball',
+    description: 'Black-powder bombardier firing explosive cannon shot that splashes clumped troops!',
+  },
+};
+
+export const ROYAL_ATTACKS: Record<RoyalAttackId, RoyalAttackSpec> = {
+  arrow_volley: {
+    id: 'arrow_volley',
+    name: 'Flaming Arrow Rain',
+    shortName: 'Arrow Rain',
+    hotkey: 'C',
+    unlockLevel: 3,
+    cooldownSec: 18,
+    radius: 2.2,
+    unitDamage: 30,
+    buildingDamage: 24,
+    description: 'Rains 7 incendiary arrows onto the densest visible enemy squad or tower!',
+  },
+  war_cry: {
+    id: 'war_cry',
+    name: 'Royal War-Horn',
+    shortName: 'War-Horn',
+    hotkey: 'V',
+    unlockLevel: 8,
+    cooldownSec: 22,
+    radius: 16,
+    unitDamage: 0,
+    buildingDamage: 0,
+    description: 'Heals all friendly troops +22 HP and grants +35% speed & attack fury for 7s!',
+  },
+  greek_fire: {
+    id: 'greek_fire',
+    name: 'Greek Fire Strike',
+    shortName: 'Greek Fire',
+    hotkey: 'N',
+    unlockLevel: 18,
+    cooldownSec: 24,
+    radius: 1.85,
+    unitDamage: 54,
+    buildingDamage: 95,
+    description: 'Hurls blazing Byzantine naphtha onto enemy defenses (95 siege damage + splash)!',
+  },
+  dragon_strike: {
+    id: 'dragon_strike',
+    name: 'Sky Dragon Fury',
+    shortName: 'Dragon Fury',
+    hotkey: 'M',
+    unlockLevel: 28,
+    cooldownSec: 28,
+    radius: 2.5,
+    unitDamage: 74,
+    buildingDamage: 110,
+    description: 'Summons an Elder Fire Drake sky-dive that engulfs enemy legions in dragonfire!',
   },
 };
 

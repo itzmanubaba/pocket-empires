@@ -52,6 +52,9 @@ const EVENT_COOLDOWN_MS: Record<SoundEventKind, number> = {
   relic_capture: 260,
   town_bell: 320,
   rally_set: 80,
+  dragon_roar: 240,
+  cannon_boom: 130,
+  spell_cast: 220,
   victory: 400,
   defeat: 400,
 };
@@ -1539,6 +1542,92 @@ function patchTauntSalute1(b: AudioBus): void {
   scheduleBrassNote(b, 783.99, t + 0.13, 0.24, 0.19, 2300);
 }
 
+/** Fire Dragon roar & blazing fireball breath whoosh. */
+function patchDragonRoar(b: AudioBus): void {
+  const t = b.ctx.currentTime;
+
+  // Guttural drake sub-growl + resonant formant roar
+  scheduleTone(b, {
+    freqStart: 168 * jitter(0.04),
+    freqEnd: 68,
+    start: t,
+    attack: 0.03,
+    duration: 0.48,
+    type: 'sawtooth',
+    gain: 0.24,
+    filterType: 'bandpass',
+    filterFreqStart: 640,
+    filterFreqEnd: 260,
+    filterQ: 2.6,
+  });
+  scheduleTone(b, {
+    freqStart: 96,
+    freqEnd: 44,
+    start: t + 0.01,
+    attack: 0.025,
+    duration: 0.5,
+    type: 'triangle',
+    gain: 0.26,
+  });
+
+  // Searing dragonfire breath jet
+  scheduleNoise(b, {
+    start: t + 0.03,
+    attack: 0.04,
+    duration: 0.46,
+    gain: 0.22,
+    filterType: 'bandpass',
+    freqStart: 1450,
+    freqEnd: 380,
+    q: 1.4,
+  });
+}
+
+/** Hand Cannoneer / Greek Fire black-powder bombardment thump & crack. */
+function patchCannonBoom(b: AudioBus): void {
+  const t = b.ctx.currentTime;
+
+  // Deep iron mortar chest thump
+  scheduleTone(b, {
+    freqStart: 185 * jitter(0.04),
+    freqEnd: 36,
+    start: t,
+    attack: 0.002,
+    duration: 0.28,
+    type: 'sine',
+    gain: 0.34,
+  });
+
+  // Black-powder ignition crack
+  scheduleNoise(b, {
+    start: t,
+    attack: 0.002,
+    duration: 0.24,
+    gain: 0.26,
+    filterType: 'lowpass',
+    freqStart: 2600,
+    freqEnd: 240,
+    q: 1.1,
+  });
+}
+
+/** Tactical Royal Attack activation chime & war-brass accent. */
+function patchSpellCast(b: AudioBus): void {
+  const t = b.ctx.currentTime;
+  scheduleBell(b, 587.33, t, 0.42, 0.16, false);
+  scheduleBell(b, 880.0, t + 0.06, 0.46, 0.14, false);
+  scheduleNoise(b, {
+    start: t,
+    attack: 0.01,
+    duration: 0.22,
+    gain: 0.11,
+    filterType: 'bandpass',
+    freqStart: 1800,
+    freqEnd: 900,
+    q: 1.8,
+  });
+}
+
 /* ============================================================================
  * Public RTS Sound API
  * ========================================================================== */
@@ -1612,6 +1701,17 @@ export function playSoundEvent(kind: SoundEventKind): void {
         break;
       case 'rally_set':
         patchRallySet(b);
+        break;
+      case 'dragon_roar':
+        duckAmbience(b, 0.65);
+        patchDragonRoar(b);
+        break;
+      case 'cannon_boom':
+        patchCannonBoom(b);
+        break;
+      case 'spell_cast':
+        duckAmbience(b, 0.5);
+        patchSpellCast(b);
         break;
       case 'victory':
         duckAmbience(b, 1.5);

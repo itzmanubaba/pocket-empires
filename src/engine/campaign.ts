@@ -1,10 +1,15 @@
-import type {
-  AIPersonaId,
-  BiomeId,
-  CivId,
-  DailyModifierId,
-  DifficultyId,
-  SkirmishSpec,
+import {
+  ROYAL_ATTACKS,
+  UNITS,
+  type AIPersonaId,
+  type BiomeId,
+  type CampaignSpecialtyId,
+  type CivId,
+  type DailyModifierId,
+  type DifficultyId,
+  type RoyalAttackSpec,
+  type SkirmishSpec,
+  type UnitKind,
 } from '../types/rts.js';
 import { hashString } from './rng.js';
 
@@ -797,6 +802,358 @@ const RAW_LEVELS: readonly RawLevelDef[] = [
   },
 ];
 
+interface LevelSpecialtyConfig {
+  specialtyTitle: string;
+  specialtySummary: string;
+  specialtyRule: CampaignSpecialtyId;
+  unlockBadge?: string;
+  startingPlayerUnits?: UnitKind[];
+  startingEnemyUnits?: UnitKind[];
+}
+
+const LEVEL_SPECIALTIES: Record<number, LevelSpecialtyConfig> = {
+  1: {
+    unlockBadge: 'NEW: Swordsman & Scout',
+    specialtyTitle: 'Vanguard Steel',
+    specialtySummary: 'Swordsmen deal +25% melee damage & train rapidly!',
+    specialtyRule: 'vanguard_steel',
+  },
+  2: {
+    unlockBadge: 'NEW TROOP: Longbow Archer',
+    specialtyTitle: 'Feathered Longbows',
+    specialtySummary: 'Starts with a free Archer; Archers gain +1.1 range!',
+    specialtyRule: 'fletcher_longbows',
+    startingPlayerUnits: ['archer'],
+  },
+  3: {
+    unlockBadge: 'NEW ATTACK: Flaming Arrow Rain',
+    specialtyTitle: 'Incendiary Sky Volley',
+    specialtySummary: 'Unlocks Arrow Rain [C] sky-strike (-4s faster cooldown)!',
+    specialtyRule: 'sky_volley',
+  },
+  4: {
+    unlockBadge: 'NEW TROOP: Halberd Pikeman',
+    specialtyTitle: 'Bristling Spearwall',
+    specialtySummary: 'Free Pikeman vanguard; Pikemen deal +25% bonus vs Cavalry!',
+    specialtyRule: 'halberd_wall',
+    startingPlayerUnits: ['pikeman'],
+  },
+  5: {
+    unlockBadge: 'NEW TROOP: Heavy Knight',
+    specialtyTitle: 'Royal Lance Charge',
+    specialtySummary: 'Free Heavy Knight at 0:00 & +20% Cavalry charge speed!',
+    specialtyRule: 'heavy_lances',
+    startingPlayerUnits: ['knight'],
+  },
+  6: {
+    specialtyTitle: 'Golden Outriders',
+    specialtySummary: '1.5x Warchest income & twin cavalry outriders at the ford!',
+    specialtyRule: 'blitz_warchest',
+    startingPlayerUnits: ['knight'],
+    startingEnemyUnits: ['knight'],
+  },
+  7: {
+    specialtyTitle: 'Flaming Bodkin Arrows',
+    specialtySummary: 'Archers fire incendiary arrows (+1.1 range & extra tower burn)!',
+    specialtyRule: 'fletcher_longbows',
+    startingPlayerUnits: ['archer'],
+  },
+  8: {
+    unlockBadge: 'NEW ATTACK: Royal War-Horn',
+    specialtyTitle: 'Bloodlust War-Horn',
+    specialtySummary: 'Unlocks War-Horn [V]: heals army +22 HP & +35% attack fury!',
+    specialtyRule: 'war_horn_fury',
+  },
+  9: {
+    specialtyTitle: 'Teutonic Tempered Blade',
+    specialtySummary: 'Infantry & Swordsmen strike +25% harder on the timber bridge!',
+    specialtyRule: 'vanguard_steel',
+    startingPlayerUnits: ['militia'],
+  },
+  10: {
+    unlockBadge: 'NEW WEAPON: Scorpion Ballista',
+    specialtyTitle: 'Piercing Steel Bolts',
+    specialtySummary: 'Free Scorpion Ballista firing heavy armor-piercing bolts!',
+    specialtyRule: 'piercing_ballista',
+    startingPlayerUnits: ['ballista'],
+  },
+  11: {
+    specialtyTitle: 'Twin-Bolt Overwatch',
+    specialtySummary: 'Scorpion Ballistas reload +30% faster against Frankish Knights!',
+    specialtyRule: 'piercing_ballista',
+    startingPlayerUnits: ['pikeman'],
+  },
+  12: {
+    unlockBadge: 'NEW TROOP: Battle Monk (Wololo!)',
+    specialtyTitle: 'Sacred Wololo Chant',
+    specialtySummary: 'Free Monk at 0:00; Monks convert enemy Knights +35% faster!',
+    specialtyRule: 'sacred_wololo',
+    startingPlayerUnits: ['monk'],
+  },
+  13: {
+    specialtyTitle: 'Oasis Cavalry Blitz',
+    specialtySummary: '1.5x Royal Warchest flow & fast Heavy Lance speed!',
+    specialtyRule: 'blitz_warchest',
+    startingPlayerUnits: ['scout'],
+  },
+  14: {
+    specialtyTitle: 'Canyon Halberd Phalanx',
+    specialtySummary: 'Starts with 2 Pikemen holding the narrow Black Forest gorge!',
+    specialtyRule: 'halberd_wall',
+    startingPlayerUnits: ['pikeman', 'pikeman'],
+  },
+  15: {
+    unlockBadge: 'NEW MYTHIC: FIRE DRAGON!',
+    specialtyTitle: 'Dragon Hatchery Awakening',
+    specialtySummary: 'A winged FIRE DRAGON hatches at 0:00 & flies straight over rivers!',
+    specialtyRule: 'dragon_awakening',
+    startingPlayerUnits: ['dragon'],
+  },
+  16: {
+    specialtyTitle: 'Dragonhunter Crossbows',
+    specialtySummary: 'Rival fields a Dread Dragon—shoot it down with Ballistas (2.3x)!',
+    specialtyRule: 'piercing_ballista',
+    startingPlayerUnits: ['ballista'],
+    startingEnemyUnits: ['dragon'],
+  },
+  17: {
+    specialtyTitle: 'Steppe Sky & Saddle',
+    specialtySummary: 'Fire Dragons & Cavalry fly and gallop +20% faster!',
+    specialtyRule: 'dragon_skies',
+    startingPlayerUnits: ['knight'],
+  },
+  18: {
+    unlockBadge: 'NEW ATTACK: Greek Fire Strike',
+    specialtyTitle: 'Byzantine Alchemist Naphtha',
+    specialtySummary: 'Unlocks Greek Fire [N]: hurls 95-damage firebombs onto Towers!',
+    specialtyRule: 'greek_naphtha',
+  },
+  19: {
+    specialtyTitle: 'Crag Ballista Battery',
+    specialtySummary: 'Free Ballista & Archer squad commanding the mountain crags!',
+    specialtyRule: 'piercing_ballista',
+    startingPlayerUnits: ['ballista', 'archer'],
+  },
+  20: {
+    unlockBadge: 'NEW SIEGE: Trebuchet',
+    specialtyTitle: 'Royal Counterweight Siege',
+    specialtySummary: 'Duke Roland unleashes a Red Dragon—counter with Ballistas & Siege!',
+    specialtyRule: 'royal_trebuchets',
+    startingPlayerUnits: ['ballista'],
+    startingEnemyUnits: ['dragon'],
+  },
+  21: {
+    specialtyTitle: 'Relic Sabbath Zeal',
+    specialtySummary: 'Monks chant Wololo +35% faster & earn +50 Gold per conversion!',
+    specialtyRule: 'sacred_wololo',
+    startingPlayerUnits: ['monk'],
+  },
+  22: {
+    specialtyTitle: 'Twin-Drake Oasis Duel',
+    specialtySummary: 'Both empires launch a winged Fire Dragon over the desert springs!',
+    specialtyRule: 'dragon_skies',
+    startingPlayerUnits: ['dragon'],
+    startingEnemyUnits: ['dragon'],
+  },
+  23: {
+    specialtyTitle: 'Naphtha Bridge Siege',
+    specialtySummary: 'Greek Fire Strike recharges -5s faster & scorches Twin Towers!',
+    specialtyRule: 'greek_naphtha',
+  },
+  24: {
+    unlockBadge: 'NEW BEAST: War Elephant',
+    specialtyTitle: 'Tusked Stampede',
+    specialtySummary: 'Free Armored War Elephant (265 HP + trample cleave) at the ford!',
+    specialtyRule: 'elephant_stampede',
+    startingPlayerUnits: ['war_elephant'],
+  },
+  25: {
+    specialtyTitle: 'Sanctum of Fire & Faith',
+    specialtySummary: 'Prior Simeon defends with Monks & a Sanctum Fire Dragon!',
+    specialtyRule: 'fletcher_longbows',
+    startingPlayerUnits: ['ballista'],
+    startingEnemyUnits: ['dragon', 'monk'],
+  },
+  26: {
+    specialtyTitle: 'Highland Juggernaut Herd',
+    specialtySummary: 'War Elephants gain +60 HP & crush canyon towers with 2.1x might!',
+    specialtyRule: 'elephant_stampede',
+    startingPlayerUnits: ['war_elephant'],
+  },
+  27: {
+    specialtyTitle: 'Mirage Repeating Bolts',
+    specialtySummary: 'Starts with twin Scorpion Ballistas to pierce enemy War-Beasts!',
+    specialtyRule: 'piercing_ballista',
+    startingPlayerUnits: ['ballista', 'pikeman'],
+    startingEnemyUnits: ['war_elephant'],
+  },
+  28: {
+    unlockBadge: 'NEW ATTACK: Sky Dragon Fury',
+    specialtyTitle: 'Elder Drake Descent',
+    specialtySummary: 'Unlocks Dragon Fury [M]: Elder Sky-Dragon firestorm across enemy lines!',
+    specialtyRule: 'dragon_skies',
+  },
+  29: {
+    specialtyTitle: 'Gilded Dragon Hoard',
+    specialtySummary: '1.5x Royal Warchest gold & cheaper Fire Dragon hatching!',
+    specialtyRule: 'dragon_awakening',
+    startingPlayerUnits: ['knight'],
+  },
+  30: {
+    specialtyTitle: 'Shrine of Twin Dragons',
+    specialtySummary: 'Abbot Balthazar fields a Fire Dragon & War Elephant—bring everything!',
+    specialtyRule: 'royal_trebuchets',
+    startingPlayerUnits: ['dragon'],
+    startingEnemyUnits: ['dragon', 'war_elephant'],
+  },
+  31: {
+    specialtyTitle: 'Iron Gorge Lancers',
+    specialtySummary: 'Starts with Heavy Knight + Pikeman & +20% cavalry charge speed!',
+    specialtyRule: 'heavy_lances',
+    startingPlayerUnits: ['knight', 'pikeman'],
+  },
+  32: {
+    unlockBadge: 'NEW WEAPON: Hand Cannoneer',
+    specialtyTitle: 'Black-Powder Bombardiers',
+    specialtySummary: 'Free Hand Cannoneer squad firing explosive AoE gunpowder blasts!',
+    specialtyRule: 'black_powder',
+    startingPlayerUnits: ['hand_cannoneer'],
+  },
+  33: {
+    specialtyTitle: 'Timber & Black Powder',
+    specialtySummary: 'Hand Cannoneers & Trebuchets deal +25% explosive blast damage!',
+    specialtyRule: 'black_powder',
+    startingPlayerUnits: ['hand_cannoneer'],
+  },
+  34: {
+    specialtyTitle: 'Elephant & Musket Line',
+    specialtySummary: 'War Elephant shield-beast escorting a black-powder Cannoneer!',
+    specialtyRule: 'elephant_stampede',
+    startingPlayerUnits: ['war_elephant', 'hand_cannoneer'],
+  },
+  35: {
+    specialtyTitle: 'Redoubt Artillery Duel',
+    specialtySummary: 'Lady Rowena fields Ballistas & Longbows—shell them with Siege & Fire!',
+    specialtyRule: 'greek_naphtha',
+    startingPlayerUnits: ['hand_cannoneer'],
+    startingEnemyUnits: ['ballista', 'archer'],
+  },
+  36: {
+    specialtyTitle: 'Gilded Musket Volley',
+    specialtySummary: '1.5x Warchest gold fuels non-stop Hand Cannoneers & Dragons!',
+    specialtyRule: 'blitz_warchest',
+    startingPlayerUnits: ['hand_cannoneer'],
+  },
+  37: {
+    specialtyTitle: 'Steppe Dragon Riders',
+    specialtySummary: 'Immediate mid-river clash of Fire Dragons & Heavy Knights!',
+    specialtyRule: 'dragon_skies',
+    startingPlayerUnits: ['dragon', 'knight'],
+    startingEnemyUnits: ['dragon', 'knight'],
+  },
+  38: {
+    specialtyTitle: 'Crag Firestorm Skies',
+    specialtySummary: 'Arrow Rain & Sky Dragon Fury recharge faster over the crags!',
+    specialtyRule: 'sky_volley',
+    startingPlayerUnits: ['ballista'],
+    startingEnemyUnits: ['dragon'],
+  },
+  39: {
+    specialtyTitle: 'Blackwood Gun-Battery',
+    specialtySummary: 'Free Ballista + Hand Cannoneer holding the deep pine narrows!',
+    specialtyRule: 'black_powder',
+    startingPlayerUnits: ['ballista', 'hand_cannoneer'],
+  },
+  40: {
+    specialtyTitle: 'Khan’s Dragon & Beast Horde',
+    specialtySummary: 'Baron Guiscard unleashes a Fire Dragon & War Elephant across the steppe!',
+    specialtyRule: 'piercing_ballista',
+    startingPlayerUnits: ['ballista', 'pikeman'],
+    startingEnemyUnits: ['dragon', 'war_elephant'],
+  },
+  41: {
+    specialtyTitle: 'Imperial Gunpowder Gate',
+    specialtySummary: 'Twin Hand Cannoneers & black-powder blast bonus at the gate!',
+    specialtyRule: 'black_powder',
+    startingPlayerUnits: ['hand_cannoneer', 'pikeman'],
+    startingEnemyUnits: ['hand_cannoneer'],
+  },
+  42: {
+    specialtyTitle: 'Mirage Dragon Aerie',
+    specialtySummary: 'Fire Dragons cost -20 Gold & soar +20% faster across Twin Fords!',
+    specialtyRule: 'dragon_awakening',
+    startingPlayerUnits: ['dragon'],
+    startingEnemyUnits: ['dragon'],
+  },
+  43: {
+    specialtyTitle: 'Canyon Naphtha Bombard',
+    specialtySummary: 'Greek Fire & Cannoneers shatter Sheriff Fitzroy’s canyon towers!',
+    specialtyRule: 'greek_naphtha',
+    startingPlayerUnits: ['hand_cannoneer'],
+    startingEnemyUnits: ['ballista'],
+  },
+  44: {
+    specialtyTitle: 'Sovereign’s War-Beasts',
+    specialtySummary: 'Armored War Elephant + Knight vanguard with 1.5x Warchest surge!',
+    specialtyRule: 'elephant_stampede',
+    startingPlayerUnits: ['war_elephant', 'knight'],
+    startingEnemyUnits: ['war_elephant'],
+  },
+  45: {
+    specialtyTitle: 'Twin-Dragon Iron Keep',
+    specialtySummary: 'BOSS: Abbot Balthazar commands TWO Dread Dragons—bring Ballistas!',
+    specialtyRule: 'piercing_ballista',
+    startingPlayerUnits: ['ballista', 'dragon'],
+    startingEnemyUnits: ['dragon', 'dragon'],
+  },
+  46: {
+    specialtyTitle: 'Sherwood Dragonfire',
+    specialtySummary: 'Fire Dragon vanguard + rapid Royal War-Horn charge fury!',
+    specialtyRule: 'war_horn_fury',
+    startingPlayerUnits: ['dragon'],
+    startingEnemyUnits: ['ballista', 'knight'],
+  },
+  47: {
+    specialtyTitle: 'Fjord Siege Armada',
+    specialtySummary: 'War Elephant + Cannoneer assault up the Viking mountain pass!',
+    specialtyRule: 'royal_trebuchets',
+    startingPlayerUnits: ['war_elephant', 'hand_cannoneer'],
+    startingEnemyUnits: ['dragon', 'pikeman'],
+  },
+  48: {
+    specialtyTitle: 'Golden Horde Stampede',
+    specialtySummary: '1.5x Warchest Blitz! Hold off Mongol Elephants & Dragons!',
+    specialtyRule: 'blitz_warchest',
+    startingPlayerUnits: ['ballista', 'hand_cannoneer'],
+    startingEnemyUnits: ['war_elephant', 'dragon'],
+  },
+  49: {
+    specialtyTitle: 'Cataphract & Drake Clash',
+    specialtySummary: 'Fire Dragon + War Elephant vanguard vs Imperial Monks & Cannoneers!',
+    specialtyRule: 'dragon_skies',
+    startingPlayerUnits: ['dragon', 'war_elephant'],
+    startingEnemyUnits: ['dragon', 'hand_cannoneer'],
+  },
+  50: {
+    unlockBadge: 'FINAL BOSS: CLASH OF ELDER DRAGONS',
+    specialtyTitle: 'Grand Dragon Armada',
+    specialtySummary: 'Dragon + Elephant + Cannoneer vs the Emperor’s Twin-Dragon Citadel!',
+    specialtyRule: 'dragon_awakening',
+    startingPlayerUnits: ['dragon', 'war_elephant', 'hand_cannoneer'],
+    startingEnemyUnits: ['dragon', 'dragon', 'war_elephant'],
+  },
+};
+
+export function isUnitUnlockedForSpec(spec: SkirmishSpec, kind: UnitKind): boolean {
+  if (!spec.campaignLevel) return true;
+  const reqLv = UNITS[kind].campaignUnlockLevel ?? 1;
+  return spec.campaignLevel >= reqLv;
+}
+
+export function getUnlockedRoyalAttacks(spec: SkirmishSpec): RoyalAttackSpec[] {
+  const lv = spec.campaignLevel ?? TOTAL_CAMPAIGN_LEVELS;
+  return (Object.values(ROYAL_ATTACKS) as RoyalAttackSpec[]).filter((a) => lv >= a.unlockLevel);
+}
 function difficultyForCampaignLevel(level: number): DifficultyId {
   if (level >= 41) return 'imperial';
   if (level >= 25) return 'veteran';
@@ -820,6 +1177,7 @@ export function getCampaignLevelSpec(level: number): SkirmishSpec {
   const chapter = getChapterForLevel(clamped);
   const isBossLevel = clamped % 5 === 0;
   const padded = String(clamped).padStart(2, '0');
+  const specConfig = LEVEL_SPECIALTIES[clamped];
   return {
     seed: hashString(`pocket-empires:campaign:v1:level:${clamped}:${def.mapName}`),
     dateKey: `2026-01-${String(((clamped - 1) % 28) + 1).padStart(2, '0')}`,
@@ -840,6 +1198,12 @@ export function getCampaignLevelSpec(level: number): SkirmishSpec {
     isBossLevel,
     battleLimitSec: def.battleLimitSec,
     tacticalHint: def.tacticalHint,
+    specialtyTitle: specConfig.specialtyTitle,
+    specialtySummary: specConfig.specialtySummary,
+    specialtyRule: specConfig.specialtyRule,
+    unlockBadge: specConfig.unlockBadge,
+    startingPlayerUnits: specConfig.startingPlayerUnits,
+    startingEnemyUnits: specConfig.startingEnemyUnits,
     customPrompt: `Level ${padded} · ${def.mapName}`,
   };
 }

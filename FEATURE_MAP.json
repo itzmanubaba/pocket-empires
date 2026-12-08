@@ -39,7 +39,14 @@
     "component": "WarRoomScreen",
     "file": "src/ui/WarRoomScreen.tsx",
     "selectorRoleOrText": "[data-testid=\"campaign-level-card\"]",
-    "description": "Selected CPU Rival briefing card showing map name, 3-Crown target time, Civ matchup, and tactical hint."
+    "description": "Selected CPU Rival briefing card showing map name, 3-Crown target time, Civ matchup, and specialty summary."
+  },
+  "campaign_specialty_badge": {
+    "route": "/game.html#war_room",
+    "component": "WarRoomScreen",
+    "file": "src/ui/WarRoomScreen.tsx",
+    "selectorRoleOrText": "[data-testid=\"campaign-specialty-badge\"]",
+    "description": "Per-level Unlock & Specialty badge inside the Campaign briefing card highlighting new troops, weapons, dragons, and Royal Attacks."
   },
   "war_room_play_daily": {
     "route": "/game.html#war_room",
@@ -82,6 +89,27 @@
     "file": "src/ui/EmpireHud.tsx",
     "selectorRoleOrText": "[data-testid=\"hud-level-pill\"]",
     "description": "Top-left Campaign Level & Rival Warlord badge (highlights 2x SURGE! in the final 45s)."
+  },
+  "hud_specialty_pill": {
+    "route": "/game.html#game",
+    "component": "EmpireHud",
+    "file": "src/ui/EmpireHud.tsx",
+    "selectorRoleOrText": "[data-testid=\"hud-specialty-pill\"]",
+    "description": "Top-left Campaign Level Specialty modifier badge showing the active level rule."
+  },
+  "hud_royal_attacks": {
+    "route": "/game.html#game",
+    "component": "EmpireHud",
+    "file": "src/ui/EmpireHud.tsx",
+    "selectorRoleOrText": "[data-testid=\"hud-royal-attacks\"]",
+    "description": "One-tap Tactical Royal Attacks bar (Flaming Arrow Rain, Royal War-Horn, Greek Fire Strike, Sky Dragon Fury)."
+  },
+  "hud_train_dragon": {
+    "route": "/game.html#game",
+    "component": "EmpireHud",
+    "file": "src/ui/EmpireHud.tsx",
+    "selectorRoleOrText": "[data-testid=\"hud-train-dragon\"]",
+    "description": "Flying Fire Dragon command card inside the Train dock (unlocks at Campaign Level 15)."
   },
   "hud_pause_btn": {
     "route": "/game.html#game",

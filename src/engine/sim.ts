@@ -2,6 +2,7 @@ import {
   BUILDINGS,
   CASTLE_AGE_COST,
   MAP_SIZE,
+  ROYAL_ATTACKS,
   TAUNTS,
   UNITS,
   type Building,
@@ -14,6 +15,7 @@ import {
   type Relic,
   type ResourceKind,
   type Resources,
+  type RoyalAttackId,
   type SavedBuildingPlacement,
   type SkirmishSpec,
   type SoundEventKind,
@@ -24,6 +26,7 @@ import {
   type UnitKind,
   type WildHorse,
 } from '../types/rts.js';
+import { isUnitUnlockedForSpec } from './campaign.js';
 import {
   buildMapTiles,
   ENEMY_TC_POS,
@@ -132,7 +135,7 @@ export function getEffectiveBuildingRange(
 
 export function getEffectiveUnitCost(
   spec: SkirmishSpec,
-  _team: Team,
+  team: Team,
   kind: UnitKind,
 ): Resources {
   const base = UNITS[kind].cost;
@@ -141,6 +144,13 @@ export function getEffectiveUnitCost(
   let gold = base.gold ?? 0;
   if (spec.modifier === 'wololo_sabbath' && kind === 'monk') {
     gold = Math.round(gold * 0.7);
+  }
+  if (
+    team === 'player' &&
+    kind === 'dragon' &&
+    (spec.specialtyRule === 'dragon_awakening' || spec.specialtyRule === 'dragon_skies')
+  ) {
+    gold = Math.max(50, gold - 20);
   }
   return { wood, food, gold };
 }
@@ -151,6 +161,7 @@ export function getEffectiveUnitStats(
   kind: UnitKind,
   tamedHorses = 0,
   age: 1 | 2 = 1,
+  warCryActive = false,
 ) {
   const base = UNITS[kind];
   const civ = team === 'player' ? spec.playerCiv : spec.enemyCiv;
@@ -167,7 +178,7 @@ export function getEffectiveUnitStats(
     range += 1.4;
     attackCooldownSec *= 0.86;
   }
-  if (civ === 'franks' && kind === 'knight') {
+  if (civ === 'franks' && (kind === 'knight' || kind === 'war_elephant')) {
     maxHp = Math.round(maxHp * 1.28);
     damage += 2;
   }
@@ -179,8 +190,8 @@ export function getEffectiveUnitStats(
     maxHp = Math.round(maxHp * 1.22);
     speed *= 1.18;
   }
-  if (civ === 'mongols' && (kind === 'scout' || kind === 'knight')) {
-    speed *= 1.24;
+  if (civ === 'mongols' && (kind === 'scout' || kind === 'knight' || kind === 'dragon')) {
+    speed *= 1.22;
     if (kind === 'scout') vision += 2.0;
   }
 
@@ -198,8 +209,44 @@ export function getEffectiveUnitStats(
   if (spec.modifier === 'iron_vanguard' && (kind === 'militia' || kind === 'pikeman')) {
     trainTimeSec *= 0.65;
   }
-  if (spec.modifier === 'fletchers_wind' && kind === 'archer') {
+  if (spec.modifier === 'fletchers_wind' && (kind === 'archer' || kind === 'ballista')) {
     range += 1.0;
+  }
+
+  // Per-level Campaign Specialty perks for Player
+  if (team === 'player' && spec.specialtyRule) {
+    const rule = spec.specialtyRule;
+    if (rule === 'vanguard_steel' && kind === 'militia') {
+      damage = Math.round(damage * 1.25);
+      trainTimeSec *= 0.78;
+    } else if (rule === 'fletcher_longbows' && kind === 'archer') {
+      range += 1.1;
+      damage += 2;
+    } else if (rule === 'halberd_wall' && kind === 'pikeman') {
+      damage = Math.round(damage * 1.25);
+      maxHp += 15;
+    } else if (rule === 'heavy_lances' && (kind === 'knight' || kind === 'scout')) {
+      speed *= 1.2;
+    } else if (rule === 'piercing_ballista' && kind === 'ballista') {
+      attackCooldownSec *= 0.72;
+      range += 0.6;
+    } else if (rule === 'sacred_wololo' && kind === 'monk') {
+      convertSpeedMult *= 1.35;
+    } else if (rule === 'dragon_skies' && (kind === 'dragon' || kind === 'knight')) {
+      speed *= 1.2;
+    } else if (rule === 'royal_trebuchets' && kind === 'trebuchet') {
+      damage = Math.round(damage * 1.2);
+    } else if (rule === 'elephant_stampede' && kind === 'war_elephant') {
+      maxHp += 60;
+      speed *= 1.12;
+    } else if (rule === 'black_powder' && (kind === 'hand_cannoneer' || kind === 'trebuchet')) {
+      damage = Math.round(damage * 1.22);
+    }
+  }
+
+  if (warCryActive && kind !== 'villager') {
+    speed *= 1.3;
+    attackCooldownSec *= 0.74;
   }
 
   return {
@@ -696,11 +743,14 @@ export function createInitialState(spec: SkirmishSpec): GameState {
     suddenDeathWarned: false,
     warchestTimer: 1.0,
     surgeActive: false,
+    warCrySec: 0,
+    attackCooldowns: {},
+    blastEffects: [],
     ghostBreach: null,
   };
 
   // Town Centers
-  spawnBuilding(state, 'player', 'town_center', PLAYER_TC_POS.x, PLAYER_TC_POS.y, true);
+  const playerTc = spawnBuilding(state, 'player', 'town_center', PLAYER_TC_POS.x, PLAYER_TC_POS.y, true);
   const enemyTc = spawnBuilding(state, 'enemy', 'town_center', ENEMY_TC_POS.x, ENEMY_TC_POS.y, true);
 
   if (campaignLv) {
@@ -825,9 +875,16 @@ export function createInitialState(spec: SkirmishSpec): GameState {
   spawnUnit(state, 'player', 'scout', 9.5, 10.6);
   if (campaignLv) {
     spawnUnit(state, 'player', 'militia', 10.3, 10.6);
+    if (spec.startingPlayerUnits && spec.startingPlayerUnits.length > 0) {
+      spawnUnitsAroundKeep(state, 'player', spec.startingPlayerUnits, playerTc);
+      if (spec.startingPlayerUnits.includes('dragon')) {
+        addCallout(state, playerTc.tileX + 1, playerTc.tileY - 0.5, 'FIRE DRAGON HATCHED!', '#fb923c', 2.2);
+        emitSound(state, 'dragon_roar');
+      }
+    }
   }
 
-  // Enemy starting villagers + scout (+ Boss honour guard on Boss levels)
+  // Enemy starting villagers + scout (+ Boss honour guard & level specialty vanguard)
   const ev1 = spawnUnit(state, 'enemy', 'villager', 7.5, 2.5);
   ev1.order = { type: 'gather', tileX: 9, tileY: 2, resource: 'wood' };
   const ev2 = spawnUnit(state, 'enemy', 'villager', 4.5, 3.5);
@@ -843,6 +900,9 @@ export function createInitialState(spec: SkirmishSpec): GameState {
           ? 'knight'
           : 'militia';
     spawnUnit(state, 'enemy', bossGuardKind, 5.6, 4.6);
+  }
+  if (campaignLv && spec.startingEnemyUnits && spec.startingEnemyUnits.length > 0) {
+    spawnUnitsAroundKeep(state, 'enemy', spec.startingEnemyUnits, enemyTc);
   }
 
   // Spawn symmetric wild fauna & contested Sacred Relics
@@ -1445,6 +1505,9 @@ export function cmdTrainUnit(
   preferredBuildingId?: number,
 ): boolean {
   if (state.outcome !== 'playing') return false;
+  if (team === 'player' && state.spec.campaignLevel && !isUnitUnlockedForSpec(state.spec, kind)) {
+    return false;
+  }
   if (UNITS[kind].requiresCastleAge && (state.ages?.[team] ?? 1) < 2) return false;
   const requiredBuilding = UNITS[kind].trainedAt;
   const producers = state.buildings.filter(
@@ -1829,6 +1892,226 @@ export function cmdTriggerTaunt(state: GameState, tauntId: TauntId) {
   if (tauntId === '30') state.recentTauntSec = state.timeSec;
 }
 
+function addBlastEffect(state: GameState, x: number, y: number, radius: number, color: string, ttl = 0.65) {
+  if (!state.blastEffects) state.blastEffects = [];
+  state.blastEffects.push({
+    id: state.nextId++,
+    x,
+    y,
+    radius,
+    color,
+    ttl,
+    maxTtl: ttl,
+  });
+}
+
+function findRoyalAttackTarget(
+  state: GameState,
+  preferBuildings: boolean,
+): { x: number; y: number } {
+  const visibleEnemyUnits = state.units.filter(
+    (u) => u.team === 'enemy' && u.hp > 0 && isPointVisibleToPlayer(state, u.x, u.y),
+  );
+  const enemyBuildings = state.buildings.filter((b) => b.team === 'enemy' && b.hp > 0);
+
+  if (preferBuildings && enemyBuildings.length > 0) {
+    const frontTower = enemyBuildings
+      .filter((b) => b.kind === 'watchtower')
+      .sort((a, b) => b.tileY - a.tileY)[0];
+    const chosenB = frontTower ?? enemyBuildings.find((b) => b.kind === 'town_center') ?? enemyBuildings[0];
+    return {
+      x: chosenB.tileX + chosenB.size / 2,
+      y: chosenB.tileY + chosenB.size / 2,
+    };
+  }
+
+  if (visibleEnemyUnits.length > 0) {
+    let best = visibleEnemyUnits[0];
+    let bestCluster = -1;
+    for (const cand of visibleEnemyUnits) {
+      let neighbors = 0;
+      for (const other of visibleEnemyUnits) {
+        if (Math.hypot(other.x - cand.x, other.y - cand.y) <= 2.3) neighbors++;
+      }
+      if (neighbors > bestCluster || (neighbors === bestCluster && cand.y > best.y)) {
+        bestCluster = neighbors;
+        best = cand;
+      }
+    }
+    return { x: best.x, y: best.y };
+  }
+
+  const fallbackB =
+    enemyBuildings.filter((b) => b.kind === 'watchtower').sort((a, b) => b.tileY - a.tileY)[0] ??
+    enemyBuildings.find((b) => b.kind === 'town_center');
+  if (fallbackB) {
+    return {
+      x: fallbackB.tileX + fallbackB.size / 2,
+      y: fallbackB.tileY + fallbackB.size / 2,
+    };
+  }
+  return { x: ENEMY_TC_POS.x + 1, y: ENEMY_TC_POS.y + 1 };
+}
+
+export function getEffectiveAttackCooldown(spec: SkirmishSpec, attackId: RoyalAttackId): number {
+  let cd = ROYAL_ATTACKS[attackId].cooldownSec;
+  if (spec.specialtyRule === 'sky_volley' && (attackId === 'arrow_volley' || attackId === 'dragon_strike')) {
+    cd -= 4;
+  } else if (spec.specialtyRule === 'war_horn_fury' && attackId === 'war_cry') {
+    cd -= 4;
+  } else if (spec.specialtyRule === 'greek_naphtha' && attackId === 'greek_fire') {
+    cd -= 5;
+  }
+  return Math.max(8, cd);
+}
+
+/**
+ * Fires a one-tap Tactical Royal Attack / Siege Weapon power (`arrow_volley`, `war_cry`,
+ * `greek_fire`, or `dragon_strike`) in Campaign Mode!
+ */
+export function cmdTriggerRoyalAttack(state: GameState, attackId: RoyalAttackId): boolean {
+  if (state.outcome !== 'playing') return false;
+  const spec = ROYAL_ATTACKS[attackId];
+  if (!spec) return false;
+  const lv = state.spec.campaignLevel ?? 50;
+  if (lv < spec.unlockLevel) return false;
+  if (!state.attackCooldowns) state.attackCooldowns = {};
+  if ((state.attackCooldowns[attackId] ?? 0) > 0) return false;
+
+  state.attackCooldowns[attackId] = getEffectiveAttackCooldown(state.spec, attackId);
+  const playerTc = state.buildings.find((b) => b.team === 'player' && b.kind === 'town_center' && b.hp > 0);
+  const originX = playerTc ? playerTc.tileX + 1 : PLAYER_TC_POS.x + 1;
+  const originY = playerTc ? playerTc.tileY + 1 : PLAYER_TC_POS.y + 1;
+
+  if (attackId === 'war_cry') {
+    state.warCrySec = 7.0;
+    const army = state.units.filter((u) => u.team === 'player' && u.hp > 0 && u.kind !== 'villager');
+    let cx = originX;
+    let cy = originY - 1;
+    if (army.length > 0) {
+      let sx = 0;
+      let sy = 0;
+      for (const u of army) {
+        u.hp = Math.min(u.maxHp, u.hp + 22);
+        sx += u.x;
+        sy += u.y;
+      }
+      cx = sx / army.length;
+      cy = sy / army.length;
+    }
+    addBlastEffect(state, cx, cy, 2.2, '#fde047', 0.85);
+    addCallout(state, cx, cy - 0.35, 'WAR-HORN FURY! +30% SPEED & ATK', '#fde047', 2.0);
+    emitSound(state, 'war_horn');
+    return true;
+  }
+
+  const target = findRoyalAttackTarget(state, attackId === 'greek_fire');
+
+  if (attackId === 'arrow_volley') {
+    const offsets: ReadonlyArray<readonly [number, number]> = [
+      [0, 0],
+      [-0.7, -0.4],
+      [0.7, -0.4],
+      [-0.5, 0.6],
+      [0.6, 0.5],
+      [0, -0.8],
+      [0.2, 0.8],
+    ];
+    for (const [ox, oy] of offsets) {
+      state.projectiles.push({
+        id: state.nextId++,
+        team: 'player',
+        kind: 'arrow',
+        fromX: Math.max(0.5, Math.min(state.mapSize - 0.5, target.x + ox - 1.5)),
+        fromY: Math.max(0.5, Math.min(state.mapSize - 0.5, target.y + oy + 3.2)),
+        toX: Math.max(0.5, Math.min(state.mapSize - 0.5, target.x + ox)),
+        toY: Math.max(0.5, Math.min(state.mapSize - 0.5, target.y + oy)),
+        progress: 0,
+        speed: 11.5,
+        damage: 0,
+      });
+    }
+    for (const u of state.units) {
+      if (u.team === 'enemy' && u.hp > 0 && Math.hypot(u.x - target.x, u.y - target.y) <= spec.radius) {
+        applyUnitHit(state, u, spec.unitDamage);
+      }
+    }
+    for (const b of state.buildings) {
+      if (b.team === 'enemy' && b.hp > 0 && distanceToBuilding(target.x, target.y, b) <= spec.radius) {
+        applyBuildingHit(state, b, spec.buildingDamage);
+      }
+    }
+    addBlastEffect(state, target.x, target.y, spec.radius, '#fb923c', 0.75);
+    addCallout(state, target.x, target.y - 0.35, 'FLAMING ARROW RAIN!', '#fdba74', 1.8);
+    emitSound(state, 'spell_cast');
+    return true;
+  }
+
+  if (attackId === 'greek_fire') {
+    state.projectiles.push({
+      id: state.nextId++,
+      team: 'player',
+      kind: 'fireball',
+      fromX: originX,
+      fromY: originY,
+      toX: target.x,
+      toY: target.y,
+      progress: 0,
+      speed: 9.2,
+      damage: 0,
+    });
+    for (const u of state.units) {
+      if (u.team === 'enemy' && u.hp > 0 && Math.hypot(u.x - target.x, u.y - target.y) <= spec.radius) {
+        applyUnitHit(state, u, spec.unitDamage);
+      }
+    }
+    for (const b of state.buildings) {
+      if (b.team === 'enemy' && b.hp > 0 && distanceToBuilding(target.x, target.y, b) <= spec.radius) {
+        applyBuildingHit(state, b, spec.buildingDamage);
+      }
+    }
+    addBlastEffect(state, target.x, target.y, spec.radius, '#ef4444', 0.85);
+    addCallout(state, target.x, target.y - 0.35, 'GREEK FIRE STRIKE!', '#fca5a5', 1.9);
+    emitSound(state, 'cannon_boom');
+    return true;
+  }
+
+  // dragon_strike: Sky Dragon Fury!
+  const drakeOffsets: ReadonlyArray<readonly [number, number]> = [
+    [0, 0],
+    [-0.9, 0.4],
+    [0.9, -0.4],
+  ];
+  for (const [ox, oy] of drakeOffsets) {
+    state.projectiles.push({
+      id: state.nextId++,
+      team: 'player',
+      kind: 'fireball',
+      fromX: Math.max(0.5, Math.min(state.mapSize - 0.5, target.x + ox - 2.2)),
+      fromY: Math.max(0.5, Math.min(state.mapSize - 0.5, target.y + oy + 2.6)),
+      toX: Math.max(0.5, Math.min(state.mapSize - 0.5, target.x + ox)),
+      toY: Math.max(0.5, Math.min(state.mapSize - 0.5, target.y + oy)),
+      progress: 0,
+      speed: 10.5,
+      damage: 0,
+    });
+  }
+  for (const u of state.units) {
+    if (u.team === 'enemy' && u.hp > 0 && Math.hypot(u.x - target.x, u.y - target.y) <= spec.radius) {
+      applyUnitHit(state, u, spec.unitDamage);
+    }
+  }
+  for (const b of state.buildings) {
+    if (b.team === 'enemy' && b.hp > 0 && distanceToBuilding(target.x, target.y, b) <= spec.radius) {
+      applyBuildingHit(state, b, spec.buildingDamage);
+    }
+  }
+  addBlastEffect(state, target.x, target.y, spec.radius, '#f97316', 0.95);
+  addCallout(state, target.x, target.y - 0.4, 'SKY DRAGON FURY!', '#fb923c', 2.2);
+  emitSound(state, 'dragon_roar');
+  return true;
+}
+
 function findNearestDropoff(state: GameState, team: Team, x: number, y: number): Building | null {
   let best: Building | null = null;
   let bestDist = Infinity;
@@ -1884,8 +2167,28 @@ function moveUnitToward(
     unit.kind,
     countTamedHorses(state, unit.team),
     state.ages?.[unit.team] ?? 1,
+    unit.team === 'player' && (state.warCrySec ?? 0) > 0,
   );
   unit.pathCooldown = Math.max(0, unit.pathCooldown - dt);
+
+  // Flying units (Fire Dragons!) soar straight over rivers, cliffs, forests & Stone Walls!
+  if (UNITS[unit.kind].flying) {
+    const flyGoalX = goalFootprint > 1 ? goalX + goalFootprint * 0.5 : goalX;
+    const flyGoalY = goalFootprint > 1 ? goalY + goalFootprint * 0.5 : goalY;
+    const fdx = flyGoalX - unit.x;
+    const fdy = flyGoalY - unit.y;
+    const fDist = Math.hypot(fdx, fdy);
+    if (Math.abs(fdx - fdy) > 0.02) {
+      unit.facing = fdx - fdy >= 0 ? 1 : -1;
+    }
+    if (fDist > 0.16) {
+      const fStep = Math.min(fDist, st.speed * dt);
+      unit.x = Math.max(0.3, Math.min(state.mapSize - 0.3, unit.x + (fdx / fDist) * fStep));
+      unit.y = Math.max(0.3, Math.min(state.mapSize - 0.3, unit.y + (fdy / fDist) * fStep));
+      unit.animPhase += dt * st.speed * 3.8;
+    }
+    return;
+  }
 
   if (unit.path.length === 0 && unit.pathCooldown <= 0) {
     unit.path = findPath(blocked, state.mapSize, unit.x, unit.y, goalX, goalY, goalFootprint);
@@ -1964,7 +2267,13 @@ function computeUnitVsUnitDamage(state: GameState, attacker: Unit, target: Unit)
   );
   const spec = UNITS[attacker.kind];
   let dmg = st.damage;
-  if (spec.bonusVs === 'cavalry' && (target.kind === 'knight' || target.kind === 'scout')) {
+  if (
+    spec.bonusVs === 'cavalry' &&
+    (target.kind === 'knight' ||
+      target.kind === 'scout' ||
+      target.kind === 'war_elephant' ||
+      target.kind === 'dragon')
+  ) {
     dmg *= spec.bonusMultiplier ?? 1;
   }
   if (spec.bonusVs === 'infantry' && (target.kind === 'militia' || target.kind === 'pikeman')) {
@@ -2084,32 +2393,67 @@ function performUnitAttackOnUnit(state: GameState, unit: Unit, target: Unit) {
     unit.kind,
     0,
     state.ages?.[unit.team] ?? 1,
+    unit.team === 'player' && (state.warCrySec ?? 0) > 0,
   );
+  const uSpec = UNITS[unit.kind];
   const dmg = computeUnitVsUnitDamage(state, unit, target);
   unit.attackTimer = st.attackCooldownSec;
   unit.facing = target.x - unit.x - (target.y - unit.y) >= 0 ? 1 : -1;
 
   if (st.range > 1.5) {
-    const isTrebuchet = unit.kind === 'trebuchet';
+    const projKind =
+      uSpec.projectileKind ?? (unit.kind === 'trebuchet' ? 'boulder' : 'arrow');
+    const projSpeed =
+      projKind === 'boulder'
+        ? 5.2
+        : projKind === 'fireball'
+          ? 7.4
+          : projKind === 'cannonball'
+            ? 9.2
+            : 8.8;
     const proj: Projectile = {
       id: state.nextId++,
       team: unit.team,
-      kind: isTrebuchet ? 'boulder' : 'arrow',
+      kind: projKind,
       fromX: unit.x,
       fromY: unit.y,
       toX: target.x,
       toY: target.y,
       progress: 0,
-      speed: isTrebuchet ? 5.2 : 8.5,
+      speed: projSpeed,
       damage: dmg,
+      splashRadius: uSpec.splashRadius,
       targetUnitId: target.id,
     };
     state.projectiles.push(proj);
     if (unit.team === 'player') {
-      emitSound(state, isTrebuchet ? 'trebuchet_fire' : 'bow_shoot');
+      emitSound(
+        state,
+        projKind === 'boulder'
+          ? 'trebuchet_fire'
+          : projKind === 'fireball'
+            ? 'dragon_roar'
+            : projKind === 'cannonball'
+              ? 'cannon_boom'
+              : 'bow_shoot',
+      );
     }
   } else {
     applyUnitHit(state, target, dmg);
+    // War Elephant trample cleave splashes adjacent enemies!
+    if (uSpec.splashRadius) {
+      const cleaveDmg = Math.max(4, Math.round(dmg * 0.5));
+      for (const other of state.units) {
+        if (
+          other.team !== unit.team &&
+          other.hp > 0 &&
+          other.id !== target.id &&
+          Math.hypot(other.x - target.x, other.y - target.y) <= uSpec.splashRadius
+        ) {
+          applyUnitHit(state, other, cleaveDmg);
+        }
+      }
+    }
     if (unit.team === 'player') emitSound(state, 'sword_hit');
   }
 }
@@ -2121,7 +2465,9 @@ function performUnitAttackOnBuilding(state: GameState, unit: Unit, building: Bui
     unit.kind,
     0,
     state.ages?.[unit.team] ?? 1,
+    unit.team === 'player' && (state.warCrySec ?? 0) > 0,
   );
+  const uSpec = UNITS[unit.kind];
   const dmg = computeUnitVsBuildingDamage(state, unit, building);
   unit.attackTimer = st.attackCooldownSec;
   const bx = building.tileX + building.size / 2;
@@ -2129,22 +2475,41 @@ function performUnitAttackOnBuilding(state: GameState, unit: Unit, building: Bui
   unit.facing = bx - unit.x - (by - unit.y) >= 0 ? 1 : -1;
 
   if (st.range > 1.5) {
-    const isTrebuchet = unit.kind === 'trebuchet';
+    const projKind =
+      uSpec.projectileKind ?? (unit.kind === 'trebuchet' ? 'boulder' : 'arrow');
+    const projSpeed =
+      projKind === 'boulder'
+        ? 5.2
+        : projKind === 'fireball'
+          ? 7.4
+          : projKind === 'cannonball'
+            ? 9.2
+            : 8.8;
     state.projectiles.push({
       id: state.nextId++,
       team: unit.team,
-      kind: isTrebuchet ? 'boulder' : 'arrow',
+      kind: projKind,
       fromX: unit.x,
       fromY: unit.y,
       toX: bx,
       toY: by,
       progress: 0,
-      speed: isTrebuchet ? 5.2 : 8.5,
+      speed: projSpeed,
       damage: dmg,
+      splashRadius: uSpec.splashRadius,
       targetBuildingId: building.id,
     });
     if (unit.team === 'player') {
-      emitSound(state, isTrebuchet ? 'trebuchet_fire' : 'bow_shoot');
+      emitSound(
+        state,
+        projKind === 'boulder'
+          ? 'trebuchet_fire'
+          : projKind === 'fireball'
+            ? 'dragon_roar'
+            : projKind === 'cannonball'
+              ? 'cannon_boom'
+              : 'bow_shoot',
+      );
     }
   } else {
     applyBuildingHit(state, building, dmg);
@@ -2409,6 +2774,38 @@ function stepEnemyAI(state: GameState) {
     ).length;
 
     if (
+      campaignLv &&
+      campaignLv >= 22 &&
+      hasKind('watchtower') &&
+      military.filter((u) => u.kind === 'dragon').length < (state.spec.isBossLevel ? 2 : 1) &&
+      cmdTrainUnit(state, 'enemy', 'dragon')
+    ) {
+      // Enemy hatches a Fire Dragon on Lv.22+ (up to 2 on Boss levels)
+    } else if (
+      campaignLv &&
+      campaignLv >= 34 &&
+      hasKind('barracks') &&
+      military.filter((u) => u.kind === 'hand_cannoneer').length < 2 &&
+      cmdTrainUnit(state, 'enemy', 'hand_cannoneer')
+    ) {
+      // Enemy fields black-powder Hand Cannoneers on Lv.34+
+    } else if (
+      campaignLv &&
+      campaignLv >= 26 &&
+      hasKind('stable') &&
+      military.filter((u) => u.kind === 'war_elephant').length < 2 &&
+      cmdTrainUnit(state, 'enemy', 'war_elephant')
+    ) {
+      // Enemy fields armored War Elephants on Lv.26+
+    } else if (
+      campaignLv &&
+      campaignLv >= 12 &&
+      hasKind('archery_range') &&
+      military.filter((u) => u.kind === 'ballista').length < 2 &&
+      cmdTrainUnit(state, 'enemy', 'ballista')
+    ) {
+      // Enemy fields anti-cavalry/anti-dragon Scorpion Ballistas on Lv.12+
+    } else if (
       (diff === 'veteran' || diff === 'imperial') &&
       (state.ages?.enemy ?? 1) >= 2 &&
       hasKind('watchtower') &&
@@ -3081,7 +3478,7 @@ function stepRelics(
       let claimer: Unit | null = null;
       let bestDist = 1.25;
       for (const u of state.units) {
-        if (u.hp <= 0 || u.kind === 'villager') continue;
+        if (u.hp <= 0 || u.kind === 'villager' || UNITS[u.kind].flying) continue;
         if (state.relics.some((other) => other.carrierUnitId === u.id)) continue;
         const d = Math.hypot(u.x - relic.x, u.y - relic.y);
         if (d <= bestDist) {
@@ -3155,6 +3552,27 @@ export function stepGame(state: GameState, dt: number) {
   state.timeSec += dt;
   state.tick++;
 
+  // Royal War-Cry buff & Royal Attack cooldowns
+  if ((state.warCrySec ?? 0) > 0) {
+    state.warCrySec = Math.max(0, (state.warCrySec ?? 0) - dt);
+  }
+  if (state.attackCooldowns) {
+    for (const key of Object.keys(state.attackCooldowns) as RoyalAttackId[]) {
+      const rem = state.attackCooldowns[key];
+      if (rem !== undefined && rem > 0) {
+        state.attackCooldowns[key] = Math.max(0, rem - dt);
+      }
+    }
+  }
+  if (state.blastEffects && state.blastEffects.length > 0) {
+    for (let i = state.blastEffects.length - 1; i >= 0; i--) {
+      state.blastEffects[i].ttl -= dt;
+      if (state.blastEffects[i].ttl <= 0) {
+        state.blastEffects.splice(i, 1);
+      }
+    }
+  }
+
   // Town Bell countdown & automatic return to work
   if ((state.townBellSec ?? 0) > 0) {
     state.townBellSec = Math.max(0, (state.townBellSec ?? 0) - dt);
@@ -3214,10 +3632,11 @@ export function stepGame(state: GameState, dt: number) {
     if (state.warchestTimer <= 0) {
       state.warchestTimer += 1.0;
       if (state.warchestTimer <= 0) state.warchestTimer = 1.0;
-      const pMult = state.surgeActive ? 2 : 1;
-      const pWood = 6 * pMult;
-      const pFood = 7 * pMult;
-      const pGold = 5 * pMult;
+      const blitzMult = state.spec.specialtyRule === 'blitz_warchest' ? 1.5 : 1;
+      const pMult = (state.surgeActive ? 2 : 1) * blitzMult;
+      const pWood = Math.round(6 * pMult);
+      const pFood = Math.round(7 * pMult);
+      const pGold = Math.round(5 * pMult);
       state.resources.player.wood += pWood;
       state.resources.player.food += pFood;
       state.resources.player.gold += pGold;
@@ -3332,7 +3751,12 @@ export function stepGame(state: GameState, dt: number) {
           } else {
             state.stats.militaryTrained++;
             state.stats.countsByUnit[head.unit] = (state.stats.countsByUnit[head.unit] ?? 0) + 1;
-            emitSound(state, 'military_spawn');
+            if (head.unit === 'dragon') {
+              emitSound(state, 'dragon_roar');
+              addCallout(state, sx, sy - 0.5, 'FIRE DRAGON HATCHED!', '#fb923c', 1.9);
+            } else {
+              emitSound(state, 'military_spawn');
+            }
             if (hasCustomRally) {
               u.order = {
                 type: 'move',
@@ -3452,6 +3876,7 @@ export function stepGame(state: GameState, dt: number) {
       u.kind,
       u.team === 'player' ? playerHorses : enemyHorses,
       state.ages?.[u.team] ?? 1,
+      u.team === 'player' && (state.warCrySec ?? 0) > 0,
     );
 
     // Monk passive ally healing when not actively converting
@@ -4022,16 +4447,18 @@ export function stepGame(state: GameState, dt: number) {
         const ay = a.y - uy;
         const bx = b.x + ux;
         const by = b.y + uy;
+        const aFlying = Boolean(UNITS[a.kind].flying);
+        const bFlying = Boolean(UNITS[b.kind].flying);
         if (
           inBounds(Math.floor(ax), Math.floor(ay), state.mapSize) &&
-          !blockedA[Math.floor(ay) * state.mapSize + Math.floor(ax)]
+          (aFlying || !blockedA[Math.floor(ay) * state.mapSize + Math.floor(ax)])
         ) {
           a.x = ax;
           a.y = ay;
         }
         if (
           inBounds(Math.floor(bx), Math.floor(by), state.mapSize) &&
-          !blockedB[Math.floor(by) * state.mapSize + Math.floor(bx)]
+          (bFlying || !blockedB[Math.floor(by) * state.mapSize + Math.floor(bx)])
         ) {
           b.x = bx;
           b.y = by;
@@ -4060,6 +4487,32 @@ export function stepGame(state: GameState, dt: number) {
           damageWildBoar(state, boar, p.damage, null, p.team);
         }
       }
+
+      if (p.splashRadius && p.splashRadius > 0 && p.damage > 0) {
+        addBlastEffect(
+          state,
+          p.toX,
+          p.toY,
+          p.splashRadius,
+          p.kind === 'fireball' ? '#f97316' : '#fbbf24',
+          0.55,
+        );
+        const splashUnitDmg = Math.max(4, Math.round(p.damage * 0.55));
+        for (const other of state.units) {
+          if (other.team === p.team || other.hp <= 0 || other.id === p.targetUnitId) continue;
+          if (Math.hypot(other.x - p.toX, other.y - p.toY) <= p.splashRadius) {
+            applyUnitHit(state, other, splashUnitDmg);
+          }
+        }
+        const splashBldDmg = Math.max(4, Math.round(p.damage * 0.4));
+        for (const eb of state.buildings) {
+          if (eb.team === p.team || eb.hp <= 0 || eb.id === p.targetBuildingId) continue;
+          if (distanceToBuilding(p.toX, p.toY, eb) <= p.splashRadius * 0.85) {
+            applyBuildingHit(state, eb, splashBldDmg);
+          }
+        }
+      }
+
       state.projectiles.splice(i, 1);
     }
   }
@@ -4230,7 +4683,16 @@ export function computeScoreSummary(state: GameState): ScoreSummary {
 
   let strategyLabel = 'Combined Arms Siege';
   let strategyIcon = '⚔️';
-  if (state.stats.wololoConversions >= 2) {
+  if ((state.stats.countsByUnit.dragon ?? 0) >= 1) {
+    strategyLabel = 'Dragonlord Skies';
+    strategyIcon = '🐉';
+  } else if ((state.stats.countsByUnit.hand_cannoneer ?? 0) >= 2) {
+    strategyLabel = 'Black-Powder Armada';
+    strategyIcon = '💣';
+  } else if ((state.stats.countsByUnit.war_elephant ?? 0) >= 1) {
+    strategyLabel = 'War-Beast Stampede';
+    strategyIcon = '🐘';
+  } else if (state.stats.wololoConversions >= 2) {
     strategyLabel = 'Wololo Cult';
     strategyIcon = '🧙';
   } else if ((state.stats.relicsCaptured ?? 0) >= 2) {

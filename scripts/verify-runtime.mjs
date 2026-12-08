@@ -338,6 +338,7 @@ async function verifyGameFlow(browser, baseUrl, featureMap, opts) {
     await loc('campaign_chapter_tabs').waitFor({ state: 'visible', timeout: 5000 });
     await loc('campaign_level_grid').waitFor({ state: 'visible', timeout: 5000 });
     await loc('campaign_level_card').waitFor({ state: 'visible', timeout: 5000 });
+    await loc('campaign_specialty_badge').waitFor({ state: 'visible', timeout: 5000 });
     await loc('war_room_play_daily').waitFor({ state: 'visible', timeout: 5000 });
     await loc('home_settings_btn').waitFor({ state: 'visible', timeout: 5000 });
 
@@ -399,6 +400,9 @@ async function verifyGameFlow(browser, baseUrl, featureMap, opts) {
 
     await loc('hud_resource_ledger').waitFor({ state: 'visible', timeout: 8000 });
     await loc('hud_level_pill').waitFor({ state: 'visible', timeout: 5000 });
+    await loc('hud_specialty_pill').waitFor({ state: 'visible', timeout: 5000 });
+    await loc('hud_royal_attacks').waitFor({ state: 'visible', timeout: 5000 });
+    await loc('hud_train_dragon').waitFor({ state: 'visible', timeout: 5000 });
     await loc('hud_pause_btn').waitFor({ state: 'visible', timeout: 5000 });
     await loc('hud_age_up_btn').waitFor({ state: 'visible', timeout: 5000 });
     await loc('hud_train_trebuchet').waitFor({ state: 'visible', timeout: 5000 });
@@ -587,6 +591,44 @@ async function verifyGameFlow(browser, baseUrl, featureMap, opts) {
         progressText.includes('Cleared 1/50') && progressText.includes('3/150'),
         `${label}: Expected Campaign Progress "Cleared 1/50 · 3/150", got "${progressText}".`,
       );
+
+      // 7. Verify High-Level Dragon & Royal Attacks Gameplay (Level 37: Fire Dragon + Hand Cannoneer + All 4 Royal Attacks)
+      await page.evaluate(() => {
+        localStorage.setItem(
+          'empire:campaign:v1',
+          JSON.stringify({
+            version: 1,
+            unlockedLevel: 37,
+            selectedLevel: 37,
+            totalCrowns: 90,
+            levels: {},
+          }),
+        );
+      });
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await loc('war_room_play_daily').waitFor({ state: 'visible', timeout: 5000 });
+      await loc('war_room_play_daily').click();
+      await loc('hud_level_pill').waitFor({ state: 'visible', timeout: 5000 });
+      assertCondition(
+        (await loc('hud_level_pill').innerText()).includes('Lv.37'),
+        `${label}: Expected Lv.37 Dragon Siege HUD.`,
+      );
+      const warCryBtn = page.locator('[data-testid="hud-attack-war_cry"]');
+      const dragonStrikeBtn = page.locator('[data-testid="hud-attack-dragon_strike"]');
+      await warCryBtn.waitFor({ state: 'visible', timeout: 5000 });
+      await dragonStrikeBtn.waitFor({ state: 'visible', timeout: 5000 });
+      await warCryBtn.click();
+      await dragonStrikeBtn.click();
+      assertCondition(
+        await dragonStrikeBtn.isDisabled(),
+        `${label}: Expected Sky Dragon Fury button to enter cooldown after activation.`,
+      );
+      await waitAnimationFrames(page, 4);
+      if (screenshotsDir) {
+        await page.screenshot({
+          path: path.join(screenshotsDir, 'desktop-dragon-siege.png'),
+        });
+      }
     }
 
     assertCondition(

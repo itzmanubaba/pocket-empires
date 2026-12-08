@@ -49,6 +49,7 @@ const {
   cmdRingTownBell,
   cmdSetRallyPoint,
   cmdTrainUnit,
+  cmdTriggerRoyalAttack,
   cmdTriggerTaunt,
   computeRaidDestruction,
   computeScoreSummary,
@@ -1573,6 +1574,8 @@ describe('50-Level Offline CPU Siege Campaign & Fast River-Crossing Tempo', asyn
     createEmptyCampaignProgress,
     getAllCampaignLevels,
     getCampaignLevelSpec,
+    getUnlockedRoyalAttacks,
+    isUnitUnlockedForSpec,
     recordCampaignResult,
     sanitizeCampaignProgress,
   } = await import('../src/engine/campaign.ts');
@@ -1671,5 +1674,148 @@ describe('50-Level Offline CPU Siege Campaign & Fast River-Crossing Tempo', asyn
     st.timeSec = (st.spec.battleLimitSec ?? 135) - 44.9;
     stepGame(st, 0.05);
     assert.equal(st.surgeActive, true);
+  });
+
+  test('all 50 levels feature unique specialties and progressive unlocks for troops, weapons, dragons, and Royal Attacks', () => {
+    const levels = getAllCampaignLevels();
+    const specialtyTitles = new Set<string>();
+    for (const spec of levels) {
+      assert.ok(spec.specialtyTitle && spec.specialtyTitle.length > 3);
+      assert.ok(spec.specialtySummary && spec.specialtySummary.length > 8);
+      assert.ok(spec.specialtyRule);
+      assert.equal(
+        specialtyTitles.has(spec.specialtyTitle),
+        false,
+        `Duplicate specialtyTitle: ${spec.specialtyTitle}`,
+      );
+      specialtyTitles.add(spec.specialtyTitle);
+    }
+
+    const lv1 = getCampaignLevelSpec(1);
+    assert.equal(isUnitUnlockedForSpec(lv1, 'militia'), true);
+    assert.equal(isUnitUnlockedForSpec(lv1, 'dragon'), false);
+    assert.deepEqual(getUnlockedRoyalAttacks(lv1).map((a) => a.id), []);
+
+    const st1 = createInitialState(lv1);
+    st1.resources.player = { wood: 500, food: 500, gold: 500 };
+    assert.equal(cmdTrainUnit(st1, 'player', 'dragon'), false, 'Dragon must be locked on Lv.1');
+    assert.equal(cmdTriggerRoyalAttack(st1, 'arrow_volley'), false, 'Arrow Rain unlocks at Lv.3');
+
+    // Level 15 Boss ("Dragon's Awakening") unlocks & spawns a live Fire Dragon at 0:00!
+    const lv15 = getCampaignLevelSpec(15);
+    assert.equal(isUnitUnlockedForSpec(lv15, 'dragon'), true);
+    assert.deepEqual(
+      getUnlockedRoyalAttacks(lv15).map((a) => a.id),
+      ['arrow_volley', 'war_cry'],
+    );
+    const st15 = createInitialState(lv15);
+    const playerDragons = st15.units.filter((u) => u.team === 'player' && u.kind === 'dragon');
+    assert.ok(playerDragons.length >= 1, 'Expected Lv.15 to spawn a player Fire Dragon vanguard');
+    st15.resources.player = { wood: 500, food: 500, gold: 500 };
+    assert.equal(cmdTrainUnit(st15, 'player', 'dragon'), true, 'Expected Lv.15 Watchtower to hatch Dragons');
+
+    // Level 32+ unlocks all 12 units and all 4 Royal Attacks
+    const lv32 = getCampaignLevelSpec(32);
+    assert.equal(isUnitUnlockedForSpec(lv32, 'hand_cannoneer'), true);
+    assert.equal(isUnitUnlockedForSpec(lv32, 'war_elephant'), true);
+    assert.equal(isUnitUnlockedForSpec(lv32, 'ballista'), true);
+    assert.deepEqual(
+      getUnlockedRoyalAttacks(lv32).map((a) => a.id),
+      ['arrow_volley', 'war_cry', 'greek_fire', 'dragon_strike'],
+    );
+  });
+
+  test('flying Fire Dragon crosses river water directly, breathes AoE fireballs, and takes anti-drake Ballista bonus damage', () => {
+    const lv32 = getCampaignLevelSpec(32);
+    const st = createInitialState(lv32);
+
+    // Paint a deep water band across y = 8..10 to prove flying Dragons cross deep water directly
+    for (let y = 8; y <= 10; y++) {
+      for (let x = 0; x < st.mapSize; x++) {
+        st.tiles[y * st.mapSize + x].kind = 'water';
+      }
+    }
+
+    const dragon = st.units.find((u) => u.team === 'player' && u.kind === 'dragon') ?? (() => {
+      st.resources.player = { wood: 600, food: 600, gold: 600 };
+      const tower = st.buildings.find((b) => b.team === 'player' && b.kind === 'watchtower')!;
+      cmdTrainUnit(st, 'player', 'dragon', tower.id);
+      for (let i = 0; i < 120; i++) stepGame(st, 0.05);
+      return st.units.find((u) => u.team === 'player' && u.kind === 'dragon')!;
+    })();
+    assert.ok(dragon, 'Expected living player Fire Dragon');
+
+    // Clear enemy interference along x = 9 and fly straight across deep water from y = 11.2 to y = 7.2
+    st.units = st.units.filter((u) => u.id === dragon.id);
+    dragon.x = 9.5;
+    dragon.y = 11.2;
+    dragon.order = { type: 'move', tx: 9.5, ty: 7.2, attackMove: false };
+    for (let i = 0; i < 40; i++) {
+      stepGame(st, 0.05);
+    }
+    assert.ok(dragon.y < 8.0, `Expected flying Fire Dragon to cross river water directly, got y=${dragon.y}`);
+
+    // Spawn two clumped enemy militia and verify Dragon breathes an AoE fireball splashing both!
+    st.units.push(
+      {
+        id: st.nextId++,
+        team: 'enemy',
+        kind: 'militia',
+        x: 9.5,
+        y: 5.5,
+        hp: 85,
+        maxHp: 85,
+        order: { type: 'idle' },
+        path: [],
+        pathCooldown: 0,
+        attackTimer: 99,
+        harvestTimer: 0,
+        carryKind: null,
+        carryAmount: 0,
+        convertTargetId: null,
+        convertProgress: 0,
+        monkCooldown: 0,
+        facing: 1,
+        animPhase: 0,
+      },
+      {
+        id: st.nextId++,
+        team: 'enemy',
+        kind: 'militia',
+        x: 10.1,
+        y: 5.5,
+        hp: 85,
+        maxHp: 85,
+        order: { type: 'idle' },
+        path: [],
+        pathCooldown: 0,
+        attackTimer: 99,
+        harvestTimer: 0,
+        carryKind: null,
+        carryAmount: 0,
+        convertTargetId: null,
+        convertProgress: 0,
+        monkCooldown: 0,
+        facing: 1,
+        animPhase: 0,
+      },
+    );
+    dragon.x = 9.5;
+    dragon.y = 7.5;
+    dragon.attackTimer = 0;
+    dragon.order = { type: 'idle' };
+    for (let i = 0; i < 20; i++) {
+      stepGame(st, 0.05);
+    }
+    const enemies = st.units.filter((u) => u.team === 'enemy');
+    assert.equal(enemies.length, 2);
+    assert.ok(enemies[0].hp < 85 && enemies[1].hp < 85, 'Expected Dragon fireball splash to damage both clumped enemies');
+
+    // Trigger Royal Attacks (War-Horn, Greek Fire, Dragon Strike) and verify cooldown enforcement
+    assert.equal(cmdTriggerRoyalAttack(st, 'war_cry'), true);
+    assert.ok((st.warCrySec ?? 0) >= 6.5);
+    assert.equal(cmdTriggerRoyalAttack(st, 'war_cry'), false, 'War-Horn must enforce cooldown');
+    assert.equal(cmdTriggerRoyalAttack(st, 'dragon_strike'), true);
+    assert.ok((st.blastEffects?.length ?? 0) >= 1, 'Expected blast shockwave effect on Dragon Strike');
   });
 });

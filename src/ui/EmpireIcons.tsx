@@ -66,7 +66,15 @@ export type EmpireIconName =
   | 'rally'
   | 'bell'
   | 'bounty'
-  | 'star';
+  | 'star'
+  | 'dragon'
+  | 'ballista'
+  | 'war_elephant'
+  | 'hand_cannoneer'
+  | 'arrow_volley'
+  | 'war_cry'
+  | 'greek_fire'
+  | 'dragon_strike';
 
 export interface EmpireIconProps {
   name: EmpireIconName;
@@ -2009,6 +2017,183 @@ function renderIconArtwork(name: EmpireIconName): React.ReactNode {
           strokeWidth="1.35"
           strokeLinejoin="round"
         />
+      );
+
+    case 'dragon':
+      // Winged Crimson-Gold Fire Dragon breathing ember flame
+      return (
+        <>
+          <path
+            d="M2.4 11.2L8.4 4.2L10.8 9.2L14.4 5.4L13.6 10.6L18.8 9.8L16.2 14.2L20.4 16.2L14.8 17.8L11.8 21.2L8.8 16.8L3.4 17.4L6.2 13.2Z"
+            fill="#ea580c"
+            stroke={INK}
+            strokeWidth="1.3"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M8.4 4.2L10.8 9.2L6.2 13.2L2.4 11.2Z"
+            fill="#fb923c"
+          />
+          <circle cx="14.6" cy="11.8" r="1.15" fill="#fef08a" />
+          <path
+            d="M18.6 13.6C20.4 12.8 21.8 13.5 22.2 14.8C21.2 15.8 19.6 15.6 18.2 14.8Z"
+            fill="#fde047"
+            stroke="#dc2626"
+            strokeWidth="0.8"
+          />
+        </>
+      );
+
+    case 'ballista':
+      // Heavy Oak Scorpion Ballista with steel bolt
+      return (
+        <>
+          <path
+            d="M4.2 15.2C6.8 8.4 17.2 8.4 19.8 15.2"
+            fill="none"
+            stroke="#d97706"
+            strokeWidth="2.4"
+            strokeLinecap="round"
+          />
+          <line x1="4.5" y1="15" x2="19.5" y2="15" stroke="#cbd5e1" strokeWidth="1.1" />
+          <rect
+            x="10.6"
+            y="8.2"
+            width="2.8"
+            height="12.6"
+            rx="1"
+            fill="#92400e"
+            stroke={INK}
+            strokeWidth="1.2"
+          />
+          <line x1="12" y1="3.4" x2="12" y2="16.4" stroke="#f8fafc" strokeWidth="1.8" strokeLinecap="round" />
+          <polygon points="12,2.1 9.4,6.4 14.6,6.4" fill="#38bdf8" stroke={INK} strokeWidth="1.1" />
+        </>
+      );
+
+    case 'war_elephant':
+      // Armored War Elephant with curved ivory tusks & gold howdah
+      return (
+        <>
+          <rect
+            x="7.2"
+            y="3.2"
+            width="7.6"
+            height="4.2"
+            rx="1"
+            fill="#dc2626"
+            stroke="#f5b942"
+            strokeWidth="1.2"
+          />
+          <path
+            d="M4.4 19.8V11.6C4.4 8.4 7.2 6.8 11.4 6.8H14.8C17.8 6.8 19.6 8.8 19.6 12.2V17.4C19.6 18.9 18.4 19.6 17.4 18.8V14.8H15.8V19.8H12.8V15.6H8.2V19.8Z"
+            fill="#94a3b8"
+            stroke={INK}
+            strokeWidth="1.35"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M16.8 14.2C18.8 15.6 21.2 15.2 22.1 13.2"
+            fill="none"
+            stroke="#fefce8"
+            strokeWidth="2.1"
+            strokeLinecap="round"
+          />
+          <circle cx="16.4" cy="10.4" r="1" fill={INK} />
+        </>
+      );
+
+    case 'hand_cannoneer':
+      // Bronze Black-Powder Hand Cannon & Explosive Spark
+      return (
+        <>
+          <path
+            d="M3.2 18.4L7.8 13.8L10.2 16.2L5.6 20.8Z"
+            fill="#92400e"
+            stroke={INK}
+            strokeWidth="1.25"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M7.4 13.4L15.6 5.2L18.8 8.4L10.6 16.6Z"
+            fill="#64748b"
+            stroke={INK}
+            strokeWidth="1.35"
+            strokeLinejoin="round"
+          />
+          <line x1="9.6" y1="11.4" x2="12.6" y2="14.4" stroke="#f5b942" strokeWidth="1.5" />
+          <polygon
+            points="19.6,3.2 20.5,5.6 22.8,6.2 20.6,7.6 21,9.9 18.9,8.4 17,9.6 17.8,7.3"
+            fill="#fde047"
+            stroke="#ea580c"
+            strokeWidth="0.9"
+          />
+        </>
+      );
+
+    case 'arrow_volley':
+      // Flaming Arrow Rain tactical strike
+      return (
+        <>
+          <line x1="5.2" y1="3.4" x2="11.2" y2="15.4" stroke="#fb923c" strokeWidth="1.9" strokeLinecap="round" />
+          <polygon points="12,17.2 8.8,14.8 12.4,13.1" fill="#fde047" stroke={INK} strokeWidth="0.9" />
+          <line x1="10.6" y1="2.6" x2="16.6" y2="14.6" stroke="#f97316" strokeWidth="1.9" strokeLinecap="round" />
+          <polygon points="17.4,16.4 14.2,14 17.8,12.3" fill="#fde047" stroke={INK} strokeWidth="0.9" />
+          <line x1="3.4" y1="9.2" x2="8.4" y2="19.2" stroke="#fb923c" strokeWidth="1.8" strokeLinecap="round" />
+          <polygon points="9.2,20.8 6.1,18.5 9.6,16.8" fill="#fde047" stroke={INK} strokeWidth="0.9" />
+        </>
+      );
+
+    case 'war_cry':
+      // Golden War-Horn with speed aura arcs
+      return (
+        <>
+          <path
+            d="M3.4 15.8C7.6 15.6 11.4 13.2 14.8 7.8L18.4 11.4C13.8 16.2 9.4 18.8 4.4 19.2Z"
+            fill="#f5b942"
+            stroke={INK}
+            strokeWidth="1.35"
+            strokeLinejoin="round"
+          />
+          <ellipse cx="16.6" cy="9.6" rx="2.7" ry="1.4" transform="rotate(45 16.6 9.6)" fill="#fef08a" stroke={INK} strokeWidth="1.1" />
+          <path d="M16.8 4.4C19.2 4.8 20.8 6.4 21.2 8.8" fill="none" stroke="#fde047" strokeWidth="1.6" strokeLinecap="round" />
+          <path d="M18.6 2.4C21.2 3.1 22.5 5 22.8 7.6" fill="none" stroke="#fb923c" strokeWidth="1.4" strokeLinecap="round" />
+        </>
+      );
+
+    case 'greek_fire':
+      // Alchemical Greek Fire bomb bursting with blaze
+      return (
+        <>
+          <circle cx="11.6" cy="14.4" r="6.2" fill="#dc2626" stroke={INK} strokeWidth="1.35" />
+          <circle cx="10.4" cy="13.2" r="3.4" fill="#fb923c" />
+          <rect x="10" y="6.4" width="3.2" height="2.4" rx="0.6" fill="#94a3b8" stroke={INK} strokeWidth="1.1" />
+          <path
+            d="M12.4 6.2C13.6 3.8 16.4 2.8 18.6 4.2"
+            fill="none"
+            stroke="#fde047"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+          />
+          <circle cx="19" cy="4.4" r="1.9" fill="#fde047" stroke="#ea580c" strokeWidth="0.9" />
+        </>
+      );
+
+    case 'dragon_strike':
+      // Sky Dragon Fury meteor fireball & drake wing
+      return (
+        <>
+          <path
+            d="M3.2 7.4L10.6 3.2L9.8 8.4L15.4 5.2L13.2 10.8L6.8 11.4Z"
+            fill="#ea580c"
+            stroke={INK}
+            strokeWidth="1.2"
+            strokeLinejoin="round"
+          />
+          <circle cx="15.4" cy="15.6" r="5.2" fill="#f97316" stroke={INK} strokeWidth="1.3" />
+          <circle cx="15.8" cy="16" r="2.8" fill="#fef08a" />
+          <line x1="7.8" y1="8.2" x2="12.2" y2="12.6" stroke="#fde047" strokeWidth="2" strokeLinecap="round" />
+        </>
       );
   }
 }
