@@ -15,7 +15,12 @@ import {
   type Unit,
   type WildHorse,
 } from '../types/rts.js';
-import { canPlaceBuilding } from '../engine/sim.js';
+import {
+  canPlaceBuilding,
+  countTamedHorses,
+  getEffectiveBuildingRange,
+  getEffectiveUnitStats,
+} from '../engine/sim.js';
 import {
   clampCamera,
   createInitialCamera,
@@ -1401,22 +1406,8 @@ function drawBuilding(
     ctx.globalAlpha = ghostAlpha;
   }
 
-  // Selected footprint highlight + defensive range ring for TC / Watchtower
+  // Selected footprint highlight (range ring is rendered once by drawBuildingRallyAndRange)
   if (selected && ghostAlpha === 1) {
-    const bSpec = BUILDINGS[b.kind];
-    if (bSpec.attackRange > 0 && b.built) {
-      const rx = bSpec.attackRange * (TILE_W / 2);
-      const ry = bSpec.attackRange * (TILE_H / 2);
-      ctx.save();
-      ctx.setLineDash([5, 4]);
-      ctx.strokeStyle = 'rgba(250, 204, 21, 0.45)';
-      ctx.lineWidth = 1.3;
-      ctx.beginPath();
-      ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-    }
-
     const pulse = 0.7 + 0.3 * Math.sin(animSec * 5);
     traceDiamond(ctx, top.wx, top.wy, b.size, 2.2);
     ctx.strokeStyle = `rgba(74, 222, 128, ${pulse.toFixed(2)})`;
@@ -2170,7 +2161,10 @@ function drawUnit(
   const actionSwing =
     u.attackTimer > 0
       ? Math.sin(u.attackTimer * 14) * 4
-      : u.order.type === 'gather' || u.order.type === 'build'
+      : u.order.type === 'gather' ||
+          u.order.type === 'build' ||
+          u.order.type === 'farm' ||
+          u.order.type === 'repair'
         ? Math.sin(u.animPhase * 2.1) * 3.2
         : 0;
 
@@ -3258,8 +3252,21 @@ function drawWildBoar(
 
   ctx.restore();
 
-  // Overhead HP bar if damaged!
-  if (h.hp !== undefined && h.maxHp !== undefined && h.maxHp > 0 && h.hp < h.maxHp) {
+  // Pulsing crimson aggro ring & overhead HP bar when charging or damaged!
+  if (h.aggroUnitId != null) {
+    const pulse = 0.5 + 0.5 * Math.sin(animSec * 8);
+    ctx.strokeStyle = `rgba(248, 113, 113, ${(0.45 + pulse * 0.4).toFixed(2)})`;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.ellipse(wx, wy + 0.5, 11.5 + pulse * 2, 5.8 + pulse, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  if (
+    h.hp !== undefined &&
+    h.maxHp !== undefined &&
+    h.maxHp > 0 &&
+    (h.hp < h.maxHp || h.aggroUnitId != null)
+  ) {
     const ratio = Math.max(0, Math.min(1, h.hp / h.maxHp));
     const barW = 19;
     const barH = 3.0;
@@ -3760,6 +3767,7 @@ function drawPlacementPreview(
   placeTx: number,
   placeTy: number,
   animSec: number,
+  showTapConfirmBadge = false,
 ) {
   const spec = BUILDINGS[kind];
   const size = spec.size;
@@ -3767,10 +3775,11 @@ function drawPlacementPreview(
   const top = tileToWorld(placeTx, placeTy);
   const cx = top.wx;
   const cy = top.wy + (TILE_H / 2) * size;
+  const effectiveRange = getEffectiveBuildingRange(state.spec, 'player', kind);
 
   ctx.save();
   // Range preview ring for defensive keeps & towers!
-  if (spec.attackRange > 0) {
+  if (effectiveRange > 0) {
     ctx.save();
     ctx.setLineDash([5, 4]);
     ctx.strokeStyle = valid ? 'rgba(74, 222, 128, 0.55)' : 'rgba(248, 113, 113, 0.45)';
@@ -3779,8 +3788,8 @@ function drawPlacementPreview(
     ctx.ellipse(
       cx,
       cy,
-      spec.attackRange * Math.SQRT2 * (TILE_W / 2),
-      spec.attackRange * Math.SQRT2 * (TILE_H / 2),
+      effectiveRange * Math.SQRT2 * (TILE_W / 2),
+      effectiveRange * Math.SQRT2 * (TILE_H / 2),
       0,
       0,
       Math.PI * 2,
@@ -3841,6 +3850,26 @@ function drawPlacementPreview(
     ctx.moveTo(cx + 7, cy - 15);
     ctx.lineTo(cx - 7, cy - 1);
     ctx.stroke();
+  }
+
+  if (showTapConfirmBadge) {
+    const badgeLabel = valid ? 'Tap again to build' : 'Blocked tile';
+    const labelY = top.wy - (kind === 'watchtower' ? 38 : size === 2 ? 32 : 24);
+    ctx.font = '800 9.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const padX = 7;
+    const bw = ctx.measureText(badgeLabel).width + padX * 2;
+    const bh = 16;
+    ctx.fillStyle = valid ? 'rgba(6, 78, 59, 0.92)' : 'rgba(127, 29, 29, 0.92)';
+    ctx.strokeStyle = valid ? '#4ade80' : '#fca5a5';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(cx - bw * 0.5, labelY - bh * 0.5, bw, bh, 6);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = valid ? '#ecfdf5' : '#fef2f2';
+    ctx.fillText(badgeLabel, cx, labelY + 0.5);
   }
   ctx.restore();
 }
@@ -3935,13 +3964,12 @@ function drawBuildingRallyAndRange(
       (bld) => bld.id === selectedBuildingId && bld.team === 'player' && bld.hp > 0,
     );
     if (b) {
-      const bSpec = BUILDINGS[b.kind];
       const cx = b.tileX + b.size * 0.5;
       const cy = b.tileY + b.size * 0.5;
       const start = tileToWorld(cx, cy);
+      const range = getEffectiveBuildingRange(state.spec, 'player', b.kind);
 
-      if (bSpec.attackRange > 0) {
-        const range = bSpec.attackRange + (state.spec.playerCiv === 'teutons' ? 1.5 : 0);
+      if (range > 0) {
         ctx.save();
         ctx.setLineDash([5, 5]);
         ctx.strokeStyle = 'rgba(96, 165, 250, 0.45)';
@@ -4005,14 +4033,18 @@ function drawBuildingRallyAndRange(
 
   if (selectedUnitIds.length > 0 && selectedUnitIds.length <= 6) {
     const selSet = new Set(selectedUnitIds);
+    const playerHorses = countTamedHorses(state, 'player');
+    const playerAge = state.ages?.player ?? 1;
     for (const u of state.units) {
       if (!selSet.has(u.id) || u.team !== 'player' || u.hp <= 0) continue;
       if (u.kind !== 'archer' && u.kind !== 'monk' && u.kind !== 'trebuchet') continue;
-      const spec = UNITS[u.kind];
-      const range =
-        u.kind === 'archer' && state.spec.playerCiv === 'britons'
-          ? spec.range + 1.2
-          : spec.range;
+      const range = getEffectiveUnitStats(
+        state.spec,
+        'player',
+        u.kind,
+        playerHorses,
+        playerAge,
+      ).range;
       const center = tileToWorld(u.x, u.y);
       ctx.save();
       ctx.setLineDash([4, 5]);
@@ -4710,6 +4742,10 @@ export function IsoCanvas({
   };
 
   const hoverTileRef = useRef<{ tileX: number; tileY: number } | null>(null);
+  const touchPreviewTileRef = useRef<{ kind: BuildingKind; tx: number; ty: number } | null>(null);
+  if (!placementKind || touchPreviewTileRef.current?.kind !== placementKind) {
+    touchPreviewTileRef.current = null;
+  }
   const hoverScreenRef = useRef<{ sx: number; sy: number } | null>(null);
   const selectionBoxRef = useRef<SelectionBox | null>(null);
   const ripplesRef = useRef<OrderRipple[]>([]);
@@ -4723,6 +4759,8 @@ export function IsoCanvas({
   const prevBuildingSnapRef = useRef<Map<number, { hp: number; x: number; y: number }>>(new Map());
   const unitHitFlashRef = useRef<Map<number, number>>(new Map());
   const particlesRef = useRef<CombatParticle[]>([]);
+  const traumaRef = useRef<number>(0);
+  const shakeClockRef = useRef<number>(0);
 
   const [isCompactViewport, setIsCompactViewport] = useState<boolean>(false);
 
@@ -4929,6 +4967,23 @@ export function IsoCanvas({
         }
       }
 
+      let hitWildBoar: WildHorse | null = null;
+      let bestBoarDist = hitRadius + 4;
+      if (state.horses) {
+        for (const animal of state.horses) {
+          if (animal.kind !== 'boar' || (animal.hp !== undefined && animal.hp <= 0)) continue;
+          const btx = Math.max(0, Math.min(state.mapSize - 1, Math.floor(animal.x)));
+          const bty = Math.max(0, Math.min(state.mapSize - 1, Math.floor(animal.y)));
+          if (state.fog[bty * state.mapSize + btx] !== 2) continue;
+          const { sx: bsx, sy: bsy } = tileToScreen(animal.x, animal.y, cam, w, h);
+          const d = Math.hypot(sx - bsx, sy - (bsy - 8 * cam.zoom));
+          if (d <= bestBoarDist) {
+            bestBoarDist = d;
+            hitWildBoar = animal;
+          }
+        }
+      }
+
       let hitBuilding: Building | null = null;
       // Iterate front-to-back (higher depth first) for accurate building roof clicks
       const sortedBuildings = [...state.buildings]
@@ -4983,7 +5038,7 @@ export function IsoCanvas({
         }
       }
 
-      return { tileX, tileY, hitPlayerUnit, hitEnemyUnit, hitBuilding };
+      return { tileX, tileY, hitPlayerUnit, hitEnemyUnit, hitWildBoar, hitBuilding };
     };
 
     const issueSmartOrderAt = (rawTileX: number, rawTileY: number, rippleKind?: OrderRipple['kind']) => {
@@ -5227,11 +5282,31 @@ export function IsoCanvas({
       }
 
       // Clean Click / Tap!
-      const { tileX, tileY, hitPlayerUnit, hitEnemyUnit, hitBuilding } = hitTestScene(
+      const { tileX, tileY, hitPlayerUnit, hitEnemyUnit, hitWildBoar, hitBuilding } = hitTestScene(
         sx,
         sy,
         g.pointerType,
       );
+
+      const hasSelectedVillager = () =>
+        selectedUnitIdsRef.current.length > 0 &&
+        state.units.some(
+          (u) =>
+            u.team === 'player' &&
+            u.hp > 0 &&
+            u.kind === 'villager' &&
+            selectedUnitIdsRef.current.includes(u.id),
+        );
+
+      const hasSelectedHunter = () =>
+        selectedUnitIdsRef.current.length > 0 &&
+        state.units.some(
+          (u) =>
+            u.team === 'player' &&
+            u.hp > 0 &&
+            u.kind !== 'monk' &&
+            selectedUnitIdsRef.current.includes(u.id),
+        );
 
       // Right-click (Desktop)
       if (g.button === 2) {
@@ -5242,10 +5317,25 @@ export function IsoCanvas({
         if (selectedUnitIdsRef.current.length > 0) {
           if (hitEnemyUnit) {
             issueSmartOrderAt(hitEnemyUnit.x, hitEnemyUnit.y, 'attack');
+          } else if (hitWildBoar && hasSelectedHunter()) {
+            issueSmartOrderAt(hitWildBoar.x, hitWildBoar.y, 'attack');
           } else if (hitBuilding && hitBuilding.team === 'enemy') {
             issueSmartOrderAt(hitBuilding.tileX, hitBuilding.tileY, 'attack');
-          } else if (hitBuilding && hitBuilding.team === 'player' && !hitBuilding.built) {
+          } else if (
+            hitBuilding &&
+            hitBuilding.team === 'player' &&
+            (!hitBuilding.built || hitBuilding.hp < hitBuilding.maxHp) &&
+            hasSelectedVillager()
+          ) {
             issueSmartOrderAt(hitBuilding.tileX, hitBuilding.tileY, 'build');
+          } else if (
+            hitBuilding &&
+            hitBuilding.team === 'player' &&
+            hitBuilding.built &&
+            hitBuilding.kind === 'farm' &&
+            hasSelectedVillager()
+          ) {
+            issueSmartOrderAt(hitBuilding.tileX, hitBuilding.tileY, 'move');
           } else {
             issueSmartOrderAt(tileX, tileY);
           }
@@ -5276,10 +5366,25 @@ export function IsoCanvas({
         return;
       }
 
-      // Building Placement Mode (Left-click / Tap)
+      // Building Placement Mode (Desktop Mouse: 1-click; Touch/Pen: 2-tap preview + confirm)
       if (placementKindRef.current !== null) {
         const { tx, ty } = computeSnappedPlacement(tileX, tileY, placementKindRef.current);
+        if (g.pointerType !== 'mouse') {
+          const prev = touchPreviewTileRef.current;
+          if (
+            !prev ||
+            prev.kind !== placementKindRef.current ||
+            prev.tx !== tx ||
+            prev.ty !== ty
+          ) {
+            touchPreviewTileRef.current = { kind: placementKindRef.current, tx, ty };
+            hoverTileRef.current = { tileX, tileY };
+            spawnRipple(tx, ty, 'move');
+            return;
+          }
+        }
         if (canPlaceBuilding(state, 'player', placementKindRef.current, tx, ty)) {
+          touchPreviewTileRef.current = null;
           callbacksRef.current.onPlaceBuildingAt(tx, ty);
           spawnRipple(tx, ty, 'build');
         }
@@ -5334,9 +5439,13 @@ export function IsoCanvas({
         return;
       }
 
-      // 2. Clicked/tapped an Enemy Unit while player units are selected -> Smart Attack/Convert!
+      // 2. Clicked/tapped an Enemy Unit or Wild Boar while player units are selected -> Smart Attack/Hunt!
       if (hitEnemyUnit && selectedUnitIdsRef.current.length > 0) {
         issueSmartOrderAt(hitEnemyUnit.x, hitEnemyUnit.y, 'attack');
+        return;
+      }
+      if (hitWildBoar && hasSelectedHunter()) {
+        issueSmartOrderAt(hitWildBoar.x, hitWildBoar.y, 'attack');
         return;
       }
 
@@ -5348,17 +5457,14 @@ export function IsoCanvas({
           }
           return;
         }
-        // Unfinished player foundation with selected villager -> help hammer on tap!
-        if (!hitBuilding.built && selectedUnitIdsRef.current.length > 0) {
-          const hasSelectedVillager = state.units.some(
-            (u) =>
-              u.team === 'player' &&
-              u.hp > 0 &&
-              u.kind === 'villager' &&
-              selectedUnitIdsRef.current.includes(u.id),
-          );
-          if (hasSelectedVillager) {
+        // Unfinished foundation, damaged fortification, or Wheat Farm with selected villager -> build / repair / farm!
+        if (hasSelectedVillager()) {
+          if (!hitBuilding.built || hitBuilding.hp < hitBuilding.maxHp) {
             issueSmartOrderAt(hitBuilding.tileX, hitBuilding.tileY, 'build');
+            return;
+          }
+          if (hitBuilding.kind === 'farm') {
+            issueSmartOrderAt(hitBuilding.tileX, hitBuilding.tileY, 'move');
             return;
           }
         }
@@ -5580,14 +5686,30 @@ export function IsoCanvas({
         const prev = prevBuildingSnapRef.current.get(b.id);
         if (prev && b.hp < prev.hp) {
           spawnSparks(bx, by, 5, ['#fde047', '#fb923c', '#e2e8f0'], 1.1);
+          if (prev.hp - b.hp >= 40) {
+            traumaRef.current = Math.min(1, traumaRef.current + 0.3);
+          }
         }
       }
       for (const [bid, prev] of prevBuildingSnapRef.current) {
         if (!nextBuildingMap.has(bid)) {
           spawnSparks(prev.x, prev.y, 12, ['#94a3b8', '#f97316', '#fde047', '#78350f'], 1.35);
+          traumaRef.current = Math.min(1, traumaRef.current + 0.55);
         }
       }
       prevBuildingSnapRef.current = nextBuildingMap;
+
+      // Decaying trauma camera shake (visual offset only, never mutates simulation or cam coords)
+      let shakeOffsetX = 0;
+      let shakeOffsetY = 0;
+      if (traumaRef.current > 0) {
+        traumaRef.current = Math.max(0, traumaRef.current - 1.55 * dt);
+        const shake = traumaRef.current * traumaRef.current;
+        shakeClockRef.current += dt * 30;
+        const st = shakeClockRef.current;
+        shakeOffsetX = 6.5 * shake * Math.sin(st * 1.7);
+        shakeOffsetY = 4.5 * shake * Math.sin(st * 2.3);
+      }
 
       const ctx = canvas.getContext('2d');
       if (!ctx) {
@@ -5618,8 +5740,8 @@ export function IsoCanvas({
 
       // 2. Switch to World Isometric Camera Transform!
       const scale = cam.zoom * dpr;
-      const transX = (w * 0.5 - cam.wx * cam.zoom) * dpr;
-      const transY = (h * 0.5 - cam.wy * cam.zoom) * dpr;
+      const transX = (w * 0.5 - cam.wx * cam.zoom + shakeOffsetX) * dpr;
+      const transY = (h * 0.5 - cam.wy * cam.zoom + shakeOffsetY) * dpr;
       ctx.setTransform(scale, 0, 0, scale, transX, transY);
 
       drawWorldSkirt(ctx, state.mapSize, biome);
@@ -5802,14 +5924,31 @@ export function IsoCanvas({
       }
 
       if (interactiveRef.current && placementKindRef.current !== null) {
-        const rawHover =
-          hoverTileRef.current ?? screenToTile(w * 0.5, h * 0.46, cam, w, h);
-        const { tx, ty } = computeSnappedPlacement(
-          rawHover.tileX,
-          rawHover.tileY,
+        const touchConfirmed =
+          touchPreviewTileRef.current &&
+          touchPreviewTileRef.current.kind === placementKindRef.current
+            ? touchPreviewTileRef.current
+            : null;
+        const { tx, ty } = touchConfirmed
+          ? { tx: touchConfirmed.tx, ty: touchConfirmed.ty }
+          : (() => {
+              const rawHover =
+                hoverTileRef.current ?? screenToTile(w * 0.5, h * 0.46, cam, w, h);
+              return computeSnappedPlacement(
+                rawHover.tileX,
+                rawHover.tileY,
+                placementKindRef.current,
+              );
+            })();
+        drawPlacementPreview(
+          ctx,
+          state,
           placementKindRef.current,
+          tx,
+          ty,
+          animSec,
+          Boolean(touchConfirmed),
         );
-        drawPlacementPreview(ctx, state, placementKindRef.current, tx, ty, animSec);
       } else if (interactiveRef.current && demolishModeRef.current && hoverTileRef.current) {
         drawDemolishPreview(
           ctx,

@@ -56,6 +56,7 @@ import type {
   DifficultyId,
   GameState,
   PlayerBaseBlueprint,
+  Resources,
   SkirmishSpec,
   TauntId,
   UnitKind,
@@ -70,7 +71,9 @@ import SettingsModal, { type SettingsTabId } from '../ui/SettingsModal.js';
 import {
   flushStateSounds,
   playTauntSound,
+  setAmbienceEnabled,
   setMuted as setAudioMuted,
+  stepAmbienceAudio,
   unlockAudio,
 } from '../ui/sound.js';
 import WarRoomScreen, {
@@ -315,15 +318,30 @@ export default function App() {
   const [screen, setScreen] = useState<'war_room' | 'game'>('war_room');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTabId>('settings');
-  const [showMinimap, setShowMinimap] = useState(true);
+  const [showMinimap, setShowMinimap] = useState<boolean>(() =>
+    loadLocal<boolean>('empire:pref:minimap', true),
+  );
   const [publishStatus, setPublishStatus] = useState<'idle' | 'publishing' | 'published' | 'saved'>('idle');
   const [demolishMode, setDemolishMode] = useState(false);
   const [rallyMode, setRallyMode] = useState(false);
-  const [difficulty, setDifficulty] = useState<DifficultyId>('standard');
+  const [paused, setPaused] = useState(false);
+  const [difficulty, setDifficultyState] = useState<DifficultyId>(() => {
+    const saved = loadLocal<string>('empire:pref:difficulty', 'standard');
+    return saved === 'veteran' || saved === 'imperial' ? saved : 'standard';
+  });
+  const setDifficulty = useCallback((nextDiff: DifficultyId) => {
+    setDifficultyState(nextDiff);
+    saveLocal('empire:pref:difficulty', nextDiff);
+  }, []);
   const [career, setCareer] = useState<CareerProfile>(() =>
     sanitizeCareerProfile(loadLocal('empire:career:v1', createEmptyCareerProfile())),
   );
   const [lastXpGained, setLastXpGained] = useState(0);
+  const [lastPlunderGained, setLastPlunderGained] = useState<Resources>({
+    wood: 0,
+    food: 0,
+    gold: 0,
+  });
   const [focusTarget, setFocusTarget] = useState<{ tileX: number; tileY: number; seq: number } | null>(
     null,
   );
@@ -331,7 +349,9 @@ export default function App() {
     () => myBase?.empireName ?? 'Royal Homestead',
   );
 
-  const stateRef = useRef<GameState>(createBaseBuilderState(myBase));
+  const stateRef = useRef<GameState>(
+    createBaseBuilderState(myBase, undefined, career.treasury),
+  );
   const accRef = useRef(0);
   const [snapshot, setSnapshot] = useState<HudSnapshot>(() => makeSnapshot(stateRef.current));
   const [selectedUnitIds, setSelectedUnitIds] = useState<number[]>([]);
@@ -346,8 +366,16 @@ export default function App() {
   const controlGroupsRef = useRef<Record<string, number[]>>({});
 
   const [placementKind, setPlacementKind] = useState<BuildingKind | null>(null);
-  const [gameSpeed, setGameSpeed] = useState<1 | 1.5 | 2>(1);
-  const [muted, setMutedState] = useState(false);
+  const [gameSpeed, setGameSpeed] = useState<1 | 1.5 | 2>(() => {
+    const saved = loadLocal<number>('empire:pref:speed', 1);
+    return saved === 1.5 || saved === 2 ? saved : 1;
+  });
+  const [muted, setMutedState] = useState<boolean>(() =>
+    loadLocal<boolean>('empire:pref:muted', false),
+  );
+  const [ambienceOn, setAmbienceOn] = useState<boolean>(() =>
+    loadLocal<boolean>('empire:pref:ambience', true),
+  );
   const [whisper, setWhisper] = useState<AdvisorWhisper | null>(null);
   const [aiModeLabel, setAiModeLabel] = useState('Royal War-Council Tactician');
 
@@ -415,6 +443,8 @@ export default function App() {
   }, [dailySpec.dateKey]);
 
   useMountTask(() => {
+    setAudioMuted(muted);
+    setAmbienceEnabled(ambienceOn);
     void detectHybridAICapability().then((cap) => {
       setAiModeLabel(cap.modeLabel);
     });
@@ -451,7 +481,9 @@ export default function App() {
     setPlacementKind(null);
     setDemolishMode(false);
     setRallyMode(false);
+    setPaused(false);
     setLastXpGained(0);
+    setLastPlunderGained({ wood: 0, food: 0, gold: 0 });
     setCommentStatus('idle');
     setPublishStatus('idle');
     setFlairText(null);
@@ -466,7 +498,7 @@ export default function App() {
         ...spec,
         difficulty: spec.difficulty ?? difficulty,
       });
-      if (community.fastestCommander) {
+      if (community.fastestCommander && !spec.isCustom && !spec.isArchiveDaily) {
         next.ghostBreach = {
           username: community.fastestCommander.username,
           timeSec: community.fastestCommander.timeSec,
@@ -480,10 +512,28 @@ export default function App() {
     [community.fastestCommander, difficulty, mountInteractiveState],
   );
 
+  const syncTreasuryFromBaseState = useCallback(
+    (st: GameState) => {
+      if (st.mode !== 'base_builder') return career.treasury;
+      const liveTreasury: Resources = {
+        wood: Math.max(0, Math.floor(st.resources.player.wood)),
+        food: Math.max(0, Math.floor(st.resources.player.food)),
+        gold: Math.max(0, Math.floor(st.resources.player.gold)),
+      };
+      setCareer((prev) => {
+        const next = { ...prev, treasury: liveTreasury };
+        saveLocal('empire:career:v1', next);
+        return next;
+      });
+      return liveTreasury;
+    },
+    [career.treasury],
+  );
+
   const openMyBaseBuilder = useCallback(() => {
-    const next = createBaseBuilderState(myBase);
+    const next = createBaseBuilderState(myBase, undefined, career.treasury);
     mountInteractiveState(next);
-  }, [myBase, mountInteractiveState]);
+  }, [career.treasury, myBase, mountInteractiveState]);
 
   const startPlayerRaid = useCallback(
     (target: PlayerBaseBlueprint) => {
@@ -494,7 +544,19 @@ export default function App() {
   );
 
   const returnToHomeOverlay = useCallback(() => {
+    let latestBase = myBase;
+    let latestTreasury = career.treasury;
+    if (screen === 'game' && stateRef.current.mode === 'base_builder') {
+      const st = stateRef.current;
+      latestTreasury = syncTreasuryFromBaseState(st);
+      const chosenName = empireName.trim() || myBase?.empireName || 'Royal Homestead';
+      const draft = exportBaseBlueprint(st, myBase?.owner ?? 'YourKeep', chosenName);
+      latestBase = draft;
+      setMyBase(draft);
+      saveLocal('empire:myBase', draft);
+    }
     setSettingsOpen(false);
+    setPaused(false);
     setPlacementKind(null);
     setDemolishMode(false);
     setRallyMode(false);
@@ -502,15 +564,16 @@ export default function App() {
     selectedBuildingIdRef.current = null;
     setSelectedUnitIds([]);
     setSelectedBuildingId(null);
-    const ambient = createBaseBuilderState(myBase);
+    const ambient = createBaseBuilderState(latestBase, undefined, latestTreasury);
     stateRef.current = ambient;
     setSnapshot(makeSnapshot(ambient));
     setScreen('war_room');
-  }, [myBase]);
+  }, [career.treasury, empireName, myBase, screen, syncTreasuryFromBaseState]);
 
   const handlePublishBase = useCallback(async () => {
     unlockAudio();
     const st = stateRef.current;
+    syncTreasuryFromBaseState(st);
     const chosenName = empireName.trim() || myBase?.empireName || 'Royal Homestead';
     const blueprint = exportBaseBlueprint(st, myBase?.owner ?? 'YourKeep', chosenName);
     setMyBase(blueprint);
@@ -545,7 +608,7 @@ export default function App() {
     } else {
       setPublishStatus('saved');
     }
-  }, [empireName, myBase]);
+  }, [empireName, myBase, syncTreasuryFromBaseState]);
 
   const handleMatchCompletion = useCallback(
     (st: GameState) => {
@@ -562,7 +625,7 @@ export default function App() {
       const totalScore = summary.score + bountyBonus;
       const completedIds = evaluated.filter((b) => b.completed).map((b) => b.id);
 
-      const { nextProfile, xpGained } = recordCareerMatch(
+      const { nextProfile, xpGained, plunderGained } = recordCareerMatch(
         career,
         st,
         completedIds,
@@ -570,10 +633,13 @@ export default function App() {
       );
       setCareer(nextProfile);
       setLastXpGained(xpGained);
+      setLastPlunderGained(plunderGained);
       saveLocal('empire:career:v1', nextProfile);
 
+      const isLiveTodayDaily =
+        !st.spec.isCustom && !st.spec.isArchiveDaily && st.mode !== 'raid';
       let nextStreak = streak;
-      if (summary.victory && !st.spec.isCustom && st.mode !== 'raid') {
+      if (summary.victory && isLiveTodayDaily) {
         if (lastWinDate !== st.spec.dateKey) {
           const yesterday = new Date(Date.parse(`${st.spec.dateKey}T00:00:00Z`) - 86_400_000)
             .toISOString()
@@ -605,7 +671,7 @@ export default function App() {
         }).then((data) => {
           if (data?.bases) setPlayerBases(data.bases);
         });
-      } else if (!st.spec.isCustom) {
+      } else if (isLiveTodayDaily) {
         void fetchApiJson<{
           leaderboard?: LeaderboardRow[];
           hallOfFame?: HallOfFameEntry[];
@@ -639,7 +705,14 @@ export default function App() {
     [bestScore, career, lastWinDate, streak],
   );
 
-  useFixedSimulationLoop(true, screen === 'war_room' ? 0.5 : gameSpeed, (elapsedSec) => {
+  const effectiveSimSpeed =
+    screen === 'war_room'
+      ? 0.5
+      : stateRef.current.mode !== 'base_builder' && (paused || settingsOpen)
+        ? 0
+        : gameSpeed;
+
+  useFixedSimulationLoop(true, effectiveSimSpeed, (elapsedSec) => {
     const st = stateRef.current;
     if (st.outcome !== 'playing') {
       accRef.current = 0;
@@ -659,6 +732,11 @@ export default function App() {
       st.soundEvents.length = 0;
       return;
     }
+
+    stepAmbienceAudio(
+      !paused && !settingsOpen && st.outcome === 'playing',
+      st.mode !== 'base_builder',
+    );
 
     if (st.soundEvents.length > 0) {
       flushStateSounds(st.soundEvents);
@@ -864,6 +942,8 @@ export default function App() {
       } else {
         handleFocusKeep();
       }
+    } else if (e.key.toLowerCase() === 'p' && st.mode !== 'base_builder' && st.outcome === 'playing') {
+      setPaused((v) => !v);
     } else if (e.key.toLowerCase() === 'g') {
       unlockAudio();
       if (cmdAdvanceAge(st, 'player')) {
@@ -969,6 +1049,22 @@ export default function App() {
     }
   };
 
+  const handleDemolishSelectedBuilding = (buildingId: number) => {
+    unlockAudio();
+    const st = stateRef.current;
+    const b = st.buildings.find(
+      (bld) => bld.id === buildingId && bld.team === 'player' && bld.hp > 0 && bld.kind !== 'town_center',
+    );
+    if (!b) return;
+    if (cmdDemolishBuilding(st, 'player', b.tileX, b.tileY)) {
+      selectedBuildingIdRef.current = null;
+      setSelectedBuildingId(null);
+      setRallyMode(false);
+      flushStateSounds(st.soundEvents);
+      setSnapshot(makeSnapshot(st, null, selectedUnitIds));
+    }
+  };
+
   const handleSetRallyPoint = (buildingId: number, tileX: number, tileY: number) => {
     unlockAudio();
     const st = stateRef.current;
@@ -1037,9 +1133,17 @@ export default function App() {
 
   const handlePostComment = async () => {
     const st = stateRef.current;
-    const code = st.spec.isCustom && st.mode !== 'raid' ? encodeSkirmishCode(st.spec) : null;
+    const code =
+      st.spec.isCustom && !st.spec.isArchiveDaily && st.mode !== 'raid'
+        ? encodeSkirmishCode(st.spec)
+        : null;
+    const evaluated = evaluateDailyBounties(st, generateDailyBounties(st.spec));
+    const bonus =
+      st.outcome === 'victory'
+        ? evaluated.filter((b) => b.completed).reduce((acc, b) => acc + b.bonusScore, 0)
+        : 0;
     const text =
-      formatChronicleComment(st, Math.max(1, streak)) +
+      formatChronicleComment(st, Math.max(1, streak), bonus) +
       (code ? `\nChallenge Code: \`${code}\`` : '');
 
     setCommentStatus('posting');
@@ -1062,9 +1166,17 @@ export default function App() {
 
   const handleCopyChronicle = async () => {
     const st = stateRef.current;
-    const code = st.spec.isCustom && st.mode !== 'raid' ? encodeSkirmishCode(st.spec) : null;
+    const code =
+      st.spec.isCustom && !st.spec.isArchiveDaily && st.mode !== 'raid'
+        ? encodeSkirmishCode(st.spec)
+        : null;
+    const evaluated = evaluateDailyBounties(st, generateDailyBounties(st.spec));
+    const bonus =
+      st.outcome === 'victory'
+        ? evaluated.filter((b) => b.completed).reduce((acc, b) => acc + b.bonusScore, 0)
+        : 0;
     const text =
-      formatChronicleComment(st, Math.max(1, streak)) +
+      formatChronicleComment(st, Math.max(1, streak), bonus) +
       (code ? `\nChallenge Code: \`${code}\`` : '');
     try {
       await navigator.clipboard?.writeText(text);
@@ -1088,10 +1200,15 @@ export default function App() {
     const next = !muted;
     setMutedState(next);
     setAudioMuted(next);
+    saveLocal('empire:pref:muted', next);
   };
 
   const cycleSpeed = () => {
-    setGameSpeed((s) => (s === 1 ? 1.5 : s === 1.5 ? 2 : 1));
+    setGameSpeed((s) => {
+      const next = s === 1 ? 1.5 : s === 1.5 ? 2 : 1;
+      saveLocal('empire:pref:speed', next);
+      return next;
+    });
   };
 
   const isTerminalOutcome =
@@ -1228,9 +1345,12 @@ export default function App() {
             whisper={whisper}
             muted={muted}
             gameSpeed={gameSpeed}
+            paused={paused}
+            onTogglePause={() => setPaused((v) => !v)}
             publishStatus={publishStatus}
             basePublished={publishStatus === 'published' || publishStatus === 'saved'}
             demolishMode={demolishMode}
+            onDemolishSelectedBuilding={handleDemolishSelectedBuilding}
             rallyMode={rallyMode}
             empireName={empireName}
             onChangeEmpireName={setEmpireName}
@@ -1295,13 +1415,18 @@ export default function App() {
             rank={rank}
             flairText={flairText}
             epigraph={epigraph}
-            shareCode={st.spec.isCustom && st.mode !== 'raid' ? encodeSkirmishCode(st.spec) : null}
+            shareCode={
+              st.spec.isCustom && !st.spec.isArchiveDaily && st.mode !== 'raid'
+                ? encodeSkirmishCode(st.spec)
+                : null
+            }
             commentStatus={commentStatus}
             bounties={chronicleBounties}
             bountyBonusScore={chronicleBountyBonus}
             rivalBanner={chronicleRivalBanner}
             careerRank={careerRank}
             xpGained={lastXpGained}
+            plunderGained={lastPlunderGained}
             onOpenLeaderboard={() => {
               setSettingsInitialTab('ranks');
               setSettingsOpen(true);
@@ -1330,10 +1455,23 @@ export default function App() {
         inMatch={screen === 'game'}
         muted={muted}
         onToggleMute={toggleMute}
+        ambienceEnabled={ambienceOn}
+        onToggleAmbience={() => {
+          const next = !ambienceOn;
+          setAmbienceOn(next);
+          setAmbienceEnabled(next);
+          saveLocal('empire:pref:ambience', next);
+        }}
         gameSpeed={gameSpeed}
         onToggleSpeed={cycleSpeed}
         showMinimap={showMinimap}
-        onToggleMinimap={() => setShowMinimap((v) => !v)}
+        onToggleMinimap={() =>
+          setShowMinimap((v) => {
+            const next = !v;
+            saveLocal('empire:pref:minimap', next);
+            return next;
+          })
+        }
         onTaunt={handleTaunt}
         onExitToMainMenu={returnToHomeOverlay}
         dailySpec={dailySpec}

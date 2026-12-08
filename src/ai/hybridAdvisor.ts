@@ -258,7 +258,7 @@ function chokeDisplayName(choke: SkirmishSpec['chokepointStyle']): string {
   switch (choke) {
     case 'central_bridge':
       return 'stone bridge';
-    case ' canyon_pass':
+    case 'canyon_pass':
       return 'canyon pass';
     case 'open_steppe':
       return 'open steppe';
@@ -646,7 +646,7 @@ const ALL_MODIFIERS: readonly DailyModifierId[] = [
 const ALL_CHOKES: readonly SkirmishSpec['chokepointStyle'][] = [
   'twin_fords',
   'central_bridge',
-  ' canyon_pass',
+  'canyon_pass',
   'open_steppe',
 ];
 
@@ -765,7 +765,7 @@ function parseChokepointFromText(
     return 'central_bridge';
   }
   if (/\b(canyon|pass|gorge|ravine|cliffs?|defilade|mountain\s*pass)\b/.test(lower)) {
-    return ' canyon_pass';
+    return 'canyon_pass';
   }
   if (/\b(open|wide|no\s*river|land\s*map|all[\s-]*out|flanks?|plains|arena|arabia)\b/.test(lower)) {
     return 'open_steppe';
@@ -774,7 +774,7 @@ function parseChokepointFromText(
     return 'twin_fords';
   }
 
-  if (biome === 'highlands') return ' canyon_pass';
+  if (biome === 'highlands') return 'canyon_pass';
   if (biome === 'autumn_steppe') return 'open_steppe';
   if (biome === 'black_forest') return 'central_bridge';
   return pick(rng, ALL_CHOKES);
@@ -1038,7 +1038,7 @@ const SKIRMISH_CRAFTER_SYSTEM_PROMPT = [
   '"playerCiv":"britons|franks|byzantines|vikings|teutons|mongols",',
   '"enemyCiv":"britons|franks|byzantines|vikings|teutons|mongols",',
   '"modifier":"standard|gold_fever|wololo_sabbath|timber_boom|iron_vanguard|fletchers_wind",',
-  '"chokepointStyle":"twin_fords|central_bridge| canyon_pass|open_steppe",',
+  '"chokepointStyle":"twin_fords|central_bridge|canyon_pass|open_steppe",',
   '"aiPersona":"longbow_earl|knight_baron|viking_jarl|monk_abbot",',
   '"mapName":"2-4 word medieval battlefield title",',
   '"flavorSummary":"1 witty AoE2 Royal Chronicler sentence <= 145 chars"}.',
@@ -1129,7 +1129,9 @@ export async function craftSkirmishFromPrompt(prompt: string): Promise<CraftedSk
           ? parsed.modifier
           : baseSpec.modifier;
         const normalizedChoke =
-          parsed.chokepointStyle === 'canyon_pass' ? ' canyon_pass' : parsed.chokepointStyle;
+          typeof parsed.chokepointStyle === 'string'
+            ? parsed.chokepointStyle.trim()
+            : parsed.chokepointStyle;
         const chokepointStyle = isOneOf(normalizedChoke, ALL_CHOKES)
           ? normalizedChoke
           : baseSpec.chokepointStyle;

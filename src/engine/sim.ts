@@ -40,6 +40,8 @@ import {
 import { hashString } from './rng.js';
 
 export const POP_HARD_CAP = 22;
+export const SUDDEN_DEATH_SEC = 270;
+export const RAID_TIME_LIMIT_SEC = 165;
 
 const WILD_HORSE_MEADOWS: ReadonlyArray<{
   x: number;
@@ -60,8 +62,10 @@ const FLUFFY_SHEEP_PASTURES: ReadonlyArray<{
 }> = [
   { x: 10.5, y: 14.3, facing: -1 },
   { x: 7.5, y: 15.2, facing: 1 },
+  { x: 13.5, y: 10.5, facing: -1 },
   { x: 5.5, y: 1.7, facing: 1 },
   { x: 8.5, y: 0.8, facing: -1 },
+  { x: 2.5, y: 5.5, facing: 1 },
 ];
 
 const WILD_BOAR_CLEARINGS: ReadonlyArray<{
@@ -111,6 +115,19 @@ export function getEffectiveBuildingCost(
     gold = Math.round(gold * 0.7);
   }
   return { wood, food, gold };
+}
+
+export function getEffectiveBuildingRange(
+  spec: SkirmishSpec,
+  team: Team,
+  kind: BuildingKind,
+): number {
+  const bSpec = BUILDINGS[kind];
+  if (bSpec.attackRange <= 0) return 0;
+  const civ = team === 'player' ? spec.playerCiv : spec.enemyCiv;
+  let range = bSpec.attackRange + (civ === 'teutons' ? 1.5 : 0);
+  if (spec.modifier === 'fletchers_wind') range += 1.0;
+  return range;
 }
 
 export function getEffectiveUnitCost(
@@ -364,6 +381,7 @@ function spawnSymmetricWildHorses(state: GameState) {
       y: pos.y,
       team: 'neutral',
       coat: 'wool',
+      foodBanked: false,
       facing: s.facing,
       animPhase: (state.nextId * 0.41) % (Math.PI * 2),
       wanderTimer: 1.8 + (state.nextId % 3) * 0.7,
@@ -383,6 +401,11 @@ function spawnSymmetricWildHorses(state: GameState) {
       coat: 'tusk',
       hp: 55,
       maxHp: 55,
+      aggroUnitId: null,
+      homeX: pos.x,
+      homeY: pos.y,
+      leashTimer: 0,
+      attackCooldown: 0,
       facing: b.facing,
       animPhase: (state.nextId * 0.67) % (Math.PI * 2),
       wanderTimer: 2.0 + (state.nextId % 3) * 0.6,
@@ -540,6 +563,56 @@ export function recomputeFog(state: GameState) {
   }
 }
 
+export function isPointVisibleToPlayer(state: GameState, wx: number, wy: number): boolean {
+  if (state.mode === 'base_builder') return true;
+  const tx = Math.max(0, Math.min(state.mapSize - 1, Math.floor(wx)));
+  const ty = Math.max(0, Math.min(state.mapSize - 1, Math.floor(wy)));
+  if (state.fog[ty * state.mapSize + tx] === 2) return true;
+
+  for (const b of state.buildings) {
+    if (b.team !== 'player' || b.hp <= 0) continue;
+    const r = b.built ? BUILDINGS[b.kind].vision : 3.2;
+    const cx = b.tileX + b.size / 2;
+    const cy = b.tileY + b.size / 2;
+    if ((wx - cx) * (wx - cx) + (wy - cy) * (wy - cy) <= r * r) return true;
+  }
+
+  const playerHorses = countTamedHorses(state, 'player');
+  const playerAge = state.ages?.player ?? 1;
+  for (const u of state.units) {
+    if (u.team !== 'player' || u.hp <= 0) continue;
+    const st = getEffectiveUnitStats(state.spec, 'player', u.kind, playerHorses, playerAge);
+    if ((wx - u.x) * (wx - u.x) + (wy - u.y) * (wy - u.y) <= st.vision * st.vision) return true;
+  }
+
+  if (state.horses) {
+    for (const h of state.horses) {
+      if (h.team === 'player' && (wx - h.x) * (wx - h.x) + (wy - h.y) * (wy - h.y) <= 2.8 * 2.8) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+export function isTileKnownToPlayer(state: GameState, tx: number, ty: number): boolean {
+  if (!inBounds(tx, ty, state.mapSize)) return false;
+  if (state.mode === 'base_builder') return true;
+  if (state.fog[ty * state.mapSize + tx] > 0) return true;
+  return isPointVisibleToPlayer(state, tx + 0.5, ty + 0.5);
+}
+
+function isBuildingKnownToPlayer(state: GameState, b: Building): boolean {
+  if (state.mode === 'base_builder') return true;
+  for (let dy = 0; dy < b.size; dy++) {
+    for (let dx = 0; dx < b.size; dx++) {
+      if (isTileKnownToPlayer(state, b.tileX + dx, b.tileY + dy)) return true;
+    }
+  }
+  return false;
+}
+
 function createBlankMatchStats(): GameState['stats'] {
   return {
     villagersTrained: 0,
@@ -568,6 +641,7 @@ export function createInitialState(spec: SkirmishSpec): GameState {
   const fog = new Array<FogState>(MAP_SIZE * MAP_SIZE).fill(0);
   const goldStart = 65 + (spec.startingGoldBonus ?? 0);
   const isImperial = spec.difficulty === 'imperial';
+  const initialWaveSec = isImperial ? 54 : spec.difficulty === 'veteran' ? 66 : 84;
 
   const state: GameState = {
     spec,
@@ -599,10 +673,12 @@ export function createInitialState(spec: SkirmishSpec): GameState {
     callouts: [],
     soundEvents: [],
     stats: createBlankMatchStats(),
-    enemyWaveTimer: 55,
+    enemyWaveTimer: initialWaveSec,
     enemyBuildStage: 0,
     lastUnderAttackHornSec: -30,
     recentTauntSec: -30,
+    lastEnemyTauntSec: -40,
+    suddenDeathWarned: false,
     ghostBreach: null,
   };
 
@@ -763,6 +839,7 @@ function spawnUnitsAroundKeep(
 export function createBaseBuilderState(
   saved?: PlayerBaseBlueprint | null,
   ownerName?: string,
+  treasury?: Resources,
 ): GameState {
   const daily = generateDailySpec();
   const owner = saved?.owner?.trim() || ownerName?.trim() || 'Commander';
@@ -800,7 +877,13 @@ export function createBaseBuilderState(
     outcome: 'playing',
     nextId: 1,
     resources: {
-      player: { wood: 650, food: 500, gold: 400 },
+      player: treasury
+        ? {
+            wood: Math.max(0, Math.round(treasury.wood)),
+            food: Math.max(0, Math.round(treasury.food)),
+            gold: Math.max(0, Math.round(treasury.gold)),
+          }
+        : { wood: 650, food: 500, gold: 400 },
       enemy: { wood: 0, food: 0, gold: 0 },
     },
     buildings: [],
@@ -937,7 +1020,7 @@ export function createPlayerRaidState(
     aiLeaderName: target.owner || 'Defender',
     modifier: 'standard',
     chokepointStyle: 'twin_fords',
-    parSec: 135,
+    parSec: 120,
     isCustom: true,
     customPrompt: `Raid vs ${target.owner}`,
   };
@@ -959,7 +1042,7 @@ export function createPlayerRaidState(
     outcome: 'playing',
     nextId: 1,
     resources: {
-      player: { wood: 220, food: 220, gold: 160 },
+      player: { wood: 280, food: 280, gold: 220 },
       enemy: { wood: 140, food: 140, gold: 90 },
     },
     buildings: [],
@@ -979,8 +1062,11 @@ export function createPlayerRaidState(
     ghostBreach: null,
   };
 
-  // 1. Raiding Player Southern Base + Raider Vanguard
+  // 1. Raiding Player Forward Siege Camp + Raider Host
   spawnBuilding(state, 'player', 'town_center', PLAYER_TC_POS.x, PLAYER_TC_POS.y, true);
+  placeBlueprintBuilding(state, 'player', 'homestead', 12, 13);
+  placeBlueprintBuilding(state, 'player', 'barracks', 9, 12);
+  placeBlueprintBuilding(state, 'player', 'watchtower', 10, 11);
   const pv1 = spawnUnit(state, 'player', 'villager', 8.5, 13.5);
   pv1.order = { type: 'gather', tileX: 6, tileY: 13, resource: 'wood' };
   const pv2 = spawnUnit(state, 'player', 'villager', 11.5, 12.5);
@@ -988,11 +1074,13 @@ export function createPlayerRaidState(
   const pv3 = spawnUnit(state, 'player', 'villager', 8.5, 11.6);
   pv3.order = { type: 'gather', tileX: 7, tileY: 11, resource: 'gold' };
 
-  // Raiding vanguard: 2 Men-at-Arms, 2 Archers, 1 Scout
+  // Raiding vanguard: 2 Men-at-Arms, 2 Archers, 2 Heavy Knights, 1 Scout
   spawnUnit(state, 'player', 'militia', 9.2, 10.6);
   spawnUnit(state, 'player', 'militia', 10.2, 10.6);
   spawnUnit(state, 'player', 'archer', 8.7, 11.2);
   spawnUnit(state, 'player', 'archer', 10.7, 11.2);
+  spawnUnit(state, 'player', 'knight', 9.3, 11.3);
+  spawnUnit(state, 'player', 'knight', 10.1, 11.3);
   spawnUnit(state, 'player', 'scout', 9.7, 9.9);
 
   // 2. Defender Fortress on Northern Half (180-degree reflection if tx + ty > 15)
@@ -1146,7 +1234,10 @@ export function cmdDemolishBuilding(
   state.buildings.splice(idx, 1);
   for (const u of state.units) {
     if (
-      (u.order.type === 'build' || u.order.type === 'attack_building') &&
+      (u.order.type === 'build' ||
+        u.order.type === 'attack_building' ||
+        u.order.type === 'farm' ||
+        u.order.type === 'repair') &&
       u.order.buildingId === target.id
     ) {
       u.order = { type: 'idle' };
@@ -1267,9 +1358,15 @@ export function cmdIssueOrder(
   const clickX = tx + 0.5;
   const clickY = ty + 0.5;
 
-  // 1. Check enemy unit near target tile
+  // 1. Check enemy unit near target tile (player cannot lock onto units hidden in Fog of War)
   const enemyUnits = state.units
-    .filter((u) => u.team !== team && u.hp > 0 && Math.hypot(u.x - clickX, u.y - clickY) <= 1.25)
+    .filter(
+      (u) =>
+        u.team !== team &&
+        u.hp > 0 &&
+        Math.hypot(u.x - clickX, u.y - clickY) <= 1.25 &&
+        (team !== 'player' || isPointVisibleToPlayer(state, u.x, u.y)),
+    )
     .sort((a, b) => Math.hypot(a.x - clickX, a.y - clickY) - Math.hypot(b.x - clickX, b.y - clickY));
 
   if (enemyUnits.length > 0) {
@@ -1288,6 +1385,31 @@ export function cmdIssueOrder(
     return anyConvert ? 'convert' : 'attack';
   }
 
+  // 1b. Check clickable Wild Boar near target tile (lurable AoE II big game!)
+  if (state.horses && state.horses.length > 0) {
+    const clickedBoar = state.horses
+      .filter(
+        (h) =>
+          h.kind === 'boar' &&
+          (h.hp === undefined || h.hp > 0) &&
+          Math.hypot(h.x - clickX, h.y - clickY) <= 1.35 &&
+          (team !== 'player' || isPointVisibleToPlayer(state, h.x, h.y)),
+      )
+      .sort(
+        (a, b) =>
+          Math.hypot(a.x - clickX, a.y - clickY) - Math.hypot(b.x - clickX, b.y - clickY),
+      )[0];
+    if (clickedBoar && selected.some((u) => u.kind !== 'monk')) {
+      for (const u of selected) {
+        if (u.kind === 'monk') continue;
+        u.path = [];
+        u.order = { type: 'hunt_boar', boarId: clickedBoar.id };
+      }
+      if (team === 'player') emitSound(state, 'order_attack');
+      return 'attack';
+    }
+  }
+
   // 2. Check building on target tile
   const clickedBuilding = state.buildings.find(
     (b) =>
@@ -1299,12 +1421,14 @@ export function cmdIssueOrder(
   );
   if (clickedBuilding) {
     if (clickedBuilding.team !== team) {
-      for (const u of selected) {
-        u.path = [];
-        u.order = { type: 'attack_building', buildingId: clickedBuilding.id };
+      if (team !== 'player' || isBuildingKnownToPlayer(state, clickedBuilding)) {
+        for (const u of selected) {
+          u.path = [];
+          u.order = { type: 'attack_building', buildingId: clickedBuilding.id };
+        }
+        if (team === 'player') emitSound(state, 'order_attack');
+        return 'attack';
       }
-      if (team === 'player') emitSound(state, 'order_attack');
-      return 'attack';
     } else if (!clickedBuilding.built) {
       let assigned = false;
       for (const u of selected) {
@@ -1318,13 +1442,39 @@ export function cmdIssueOrder(
         if (team === 'player') emitSound(state, 'order_move');
         return 'build';
       }
+    } else if (clickedBuilding.hp < clickedBuilding.maxHp) {
+      let assigned = false;
+      for (const u of selected) {
+        if (u.kind === 'villager') {
+          u.path = [];
+          u.order = { type: 'repair', buildingId: clickedBuilding.id };
+          assigned = true;
+        }
+      }
+      if (assigned) {
+        if (team === 'player') emitSound(state, 'order_move');
+        return 'build';
+      }
+    } else if (clickedBuilding.kind === 'farm') {
+      let assigned = false;
+      for (const u of selected) {
+        if (u.kind === 'villager') {
+          u.path = [];
+          u.order = { type: 'farm', buildingId: clickedBuilding.id };
+          assigned = true;
+        }
+      }
+      if (assigned) {
+        if (team === 'player') emitSound(state, 'order_move');
+        return 'gather';
+      }
     }
   }
 
-  // 3. Check resource tile for villagers
+  // 3. Check resource tile for villagers (requires explored/visible tile for player)
   const tile = state.tiles[ty * state.mapSize + tx];
   const resKind = tile ? tileToResource(tile.kind) : null;
-  if (resKind && tile.amount > 0) {
+  if (resKind && tile.amount > 0 && (team !== 'player' || isTileKnownToPlayer(state, tx, ty))) {
     let anyVillager = false;
     for (const u of selected) {
       u.path = [];
@@ -1347,6 +1497,7 @@ export function cmdIssueOrder(
       (r) =>
         r.carrierUnitId === null &&
         r.owner === 'neutral' &&
+        (team !== 'player' || isTileKnownToPlayer(state, Math.floor(r.x), Math.floor(r.y))) &&
         Math.hypot(r.x - clickX, r.y - clickY) <= 1.35,
     );
     if (targetRelic && selected.some((u) => u.kind !== 'villager')) {
@@ -1455,9 +1606,9 @@ function reTaskIdleTownVillagers(state: GameState, team: Team, tc: Building) {
     const desired = resCycle[idx % resCycle.length];
     idx++;
     const tile =
-      findNearestResourceTile(state, desired, v.x, v.y, 10) ??
-      findNearestResourceTile(state, 'wood', v.x, v.y, 12) ??
-      findNearestResourceTile(state, 'gold', v.x, v.y, 12);
+      findNearestResourceTile(state, desired, v.x, v.y, 10, team) ??
+      findNearestResourceTile(state, 'wood', v.x, v.y, 12, team) ??
+      findNearestResourceTile(state, 'gold', v.x, v.y, 12, team);
     if (tile) {
       const res = tileToResource(state.tiles[tile.y * state.mapSize + tile.x]?.kind ?? 'grass');
       if (res) {
@@ -1501,6 +1652,7 @@ export function cmdRingTownBell(state: GameState, team: Team): boolean {
 }
 
 export function cmdAttackEnemyKeep(state: GameState, team: Team): number {
+  if (state.outcome !== 'playing') return 0;
   const enemyTc = state.buildings.find((b) => b.team !== team && b.kind === 'town_center' && b.hp > 0);
   const army = state.units.filter((u) => u.team === team && u.hp > 0 && u.kind !== 'villager');
   if (!enemyTc || army.length === 0) return 0;
@@ -1527,6 +1679,7 @@ export function cmdAttackEnemyKeep(state: GameState, team: Team): number {
 }
 
 export function cmdTriggerTaunt(state: GameState, tauntId: TauntId) {
+  if (state.outcome !== 'playing') return;
   const taunt = TAUNTS.find((t) => t.id === tauntId);
   if (!taunt) return;
   const tc = state.buildings.find((b) => b.team === 'player' && b.kind === 'town_center');
@@ -1560,12 +1713,14 @@ function findNearestResourceTile(
   fromX: number,
   fromY: number,
   maxDist = 9,
+  team?: Team,
 ): { x: number; y: number } | null {
   let best: { x: number; y: number } | null = null;
   let bestDist = maxDist;
   for (const t of state.tiles) {
     if (t.amount <= 0) continue;
     if (tileToResource(t.kind) !== resource) continue;
+    if (team === 'player' && !isTileKnownToPlayer(state, t.x, t.y)) continue;
     const d = Math.hypot(t.x + 0.5 - fromX, t.y + 0.5 - fromY);
     if (d < bestDist) {
       bestDist = d;
@@ -1595,6 +1750,29 @@ function moveUnitToward(
 
   if (unit.path.length === 0 && unit.pathCooldown <= 0) {
     unit.path = findPath(blocked, state.mapSize, unit.x, unit.y, goalX, goalY, goalFootprint);
+    if (
+      unit.path.length === 0 &&
+      unit.kind !== 'villager' &&
+      state.buildings.some((b) => b.hp > 0 && b.team !== unit.team && b.kind === 'stone_wall')
+    ) {
+      // Goal is sealed behind enemy Stone Walls: route across river crossings up to the outer wall face so troops can breach it!
+      const wallFree = buildBlockedGrid(
+        state.tiles,
+        state.buildings.filter((b) => !(b.team !== unit.team && b.kind === 'stone_wall')),
+        state.mapSize,
+        undefined,
+        unit.team,
+      );
+      const fullRoute = findPath(wallFree, state.mapSize, unit.x, unit.y, goalX, goalY, goalFootprint);
+      const approach: Array<{ x: number; y: number }> = [];
+      for (const wp of fullRoute) {
+        const wtx = Math.floor(wp.x);
+        const wty = Math.floor(wp.y);
+        if (blocked[wty * state.mapSize + wtx]) break;
+        approach.push(wp);
+      }
+      unit.path = approach;
+    }
     unit.pathCooldown = 0.55;
   }
 
@@ -1656,18 +1834,20 @@ function computeUnitVsUnitDamage(state: GameState, attacker: Unit, target: Unit)
   return Math.round(dmg);
 }
 
-function computeUnitVsBuildingDamage(state: GameState, attacker: Unit): number {
-  const st = getEffectiveUnitStats(
-    state.spec,
-    attacker.team,
-    attacker.kind,
-    0,
-    state.ages?.[attacker.team] ?? 1,
-  );
+function computeUnitVsBuildingDamage(
+  state: GameState,
+  attacker: Unit,
+  building?: Building,
+): number {
+  const age = state.ages?.[attacker.team] ?? 1;
+  const st = getEffectiveUnitStats(state.spec, attacker.team, attacker.kind, 0, age);
   const spec = UNITS[attacker.kind];
   let dmg = st.damage;
   if (spec.bonusVs === 'building') {
-    dmg *= spec.bonusMultiplier ?? 1;
+    const isFortifiedFeudalKeep =
+      building?.kind === 'town_center' && attacker.kind !== 'trebuchet' && age < 2;
+    const mult = isFortifiedFeudalKeep ? 1.3 : (spec.bonusMultiplier ?? 1);
+    dmg *= mult;
     if (
       state.spec.modifier === 'iron_vanguard' &&
       (attacker.kind === 'militia' || attacker.kind === 'pikeman')
@@ -1686,6 +1866,7 @@ function findNearestEnemyUnit(state: GameState, unit: Unit, maxRange: number): U
   let bestDist = maxRange;
   for (const other of state.units) {
     if (other.team === unit.team || other.hp <= 0) continue;
+    if (unit.team === 'player' && !isPointVisibleToPlayer(state, other.x, other.y)) continue;
     const d = Math.hypot(other.x - unit.x, other.y - unit.y);
     if (d <= bestDist) {
       bestDist = d;
@@ -1802,7 +1983,7 @@ function performUnitAttackOnBuilding(state: GameState, unit: Unit, building: Bui
     0,
     state.ages?.[unit.team] ?? 1,
   );
-  const dmg = computeUnitVsBuildingDamage(state, unit);
+  const dmg = computeUnitVsBuildingDamage(state, unit, building);
   unit.attackTimer = st.attackCooldownSec;
   const bx = building.tileX + building.size / 2;
   const by = building.tileY + building.size / 2;
@@ -1832,6 +2013,102 @@ function performUnitAttackOnBuilding(state: GameState, unit: Unit, building: Bui
   }
 }
 
+function emitEnemyWarlordTaunt(
+  state: GameState,
+  code: TauntId,
+  quote: string,
+  sound: SoundEventKind = 'war_horn',
+) {
+  if (state.mode === 'base_builder' || state.outcome !== 'playing') return;
+  const prev = state.lastEnemyTauntSec ?? -40;
+  if (state.timeSec - prev < 26) return;
+  state.lastEnemyTauntSec = state.timeSec;
+  const enemyTc = state.buildings.find(
+    (b) => b.team === 'enemy' && b.kind === 'town_center' && b.hp > 0,
+  );
+  const cx = enemyTc ? enemyTc.tileX + 1 : ENEMY_TC_POS.x + 1;
+  const cy = enemyTc ? enemyTc.tileY + 2.2 : ENEMY_TC_POS.y + 2.2;
+  addCallout(
+    state,
+    cx,
+    cy,
+    `[${code}] ${state.spec.aiLeaderName}: ${quote}`,
+    '#fca5a5',
+    2.4,
+  );
+  emitSound(state, sound);
+}
+
+/**
+ * Asymmetric 2-minute Citadel Raid defender AI:
+ * Holds the defender's published fortress & garrison without expanding extra buildings
+ * or marching cross-river base-wipe waves; intercepts raiders entering the northern stronghold.
+ */
+function stepRaidDefenderGarrison(state: GameState) {
+  const enemyBuildings = state.buildings.filter((b) => b.team === 'enemy' && b.hp > 0);
+  const enemyUnits = state.units.filter((u) => u.team === 'enemy' && u.hp > 0);
+  const tc = enemyBuildings.find((b) => b.kind === 'town_center');
+  if (!tc) return;
+
+  const villagers = enemyUnits.filter((u) => u.kind === 'villager');
+  const garrison = enemyUnits.filter((u) => u.kind !== 'villager');
+
+  // Living defender villagers gently patch Keep masonry (+4 HP/s) unless eliminated
+  if (tc.hp < tc.maxHp && villagers.length > 0) {
+    const repairer = villagers.find(
+      (v) => Math.hypot(v.x - (tc.tileX + 1), v.y - (tc.tileY + 1)) <= 4.8,
+    );
+    if (repairer) {
+      tc.hp = Math.min(tc.maxHp, tc.hp + 4);
+      repairer.animPhase += 1.4;
+    }
+  }
+
+  // Engage raiders entering the northern stronghold (y <= 9.2); pull back if overextended (y > 10.4)
+  const raidersInCitadel = state.units
+    .filter(
+      (u) =>
+        u.team === 'player' &&
+        u.hp > 0 &&
+        (u.y <= 9.2 || Math.hypot(u.x - (tc.tileX + 1), u.y - (tc.tileY + 1)) <= 6.8),
+    )
+    .sort(
+      (a, b) =>
+        Math.hypot(a.x - (tc.tileX + 1), a.y - (tc.tileY + 1)) -
+        Math.hypot(b.x - (tc.tileX + 1), b.y - (tc.tileY + 1)),
+    );
+
+  if (raidersInCitadel.length > 0) {
+    const primaryTarget = raidersInCitadel[0];
+    for (const g of garrison) {
+      if (g.order.type === 'idle') {
+        g.path = [];
+        g.order =
+          g.kind === 'monk'
+            ? { type: 'convert', targetId: primaryTarget.id }
+            : { type: 'attack_unit', targetId: primaryTarget.id };
+      }
+    }
+    if (state.timeSec >= 18) {
+      emitEnemyWarlordTaunt(state, '11', 'Hold the walls! Repel the raiders!');
+    }
+    return;
+  }
+
+  // Leash hysteresis: return overextended garrison defenders back to Citadel courtyard
+  for (const g of garrison) {
+    if (g.y > 10.4) {
+      g.path = [];
+      g.order = {
+        type: 'move',
+        tx: tc.tileX + 1,
+        ty: Math.min(8.5, tc.tileY + 2.6),
+        attackMove: false,
+      };
+    }
+  }
+}
+
 function stepEnemyAI(state: GameState) {
   const res = state.resources.enemy;
   const enemyBuildings = state.buildings.filter((b) => b.team === 'enemy' && b.hp > 0);
@@ -1840,10 +2117,10 @@ function stepEnemyAI(state: GameState) {
   if (!tc) return;
 
   const diff = state.spec.difficulty ?? 'standard';
-  const villagerCap = diff === 'imperial' ? 7 : diff === 'veteran' ? 6 : 5;
-  const militaryCap = diff === 'imperial' ? 13 : diff === 'veteran' ? 11 : 9;
-  const ageUpSec = diff === 'imperial' ? 68 : diff === 'veteran' ? 80 : 95;
-  const waveInterval = diff === 'imperial' ? 31 : diff === 'veteran' ? 37 : 44;
+  const villagerCap = diff === 'imperial' ? 7 : diff === 'veteran' ? 6 : 4;
+  const militaryCap = diff === 'imperial' ? 13 : diff === 'veteran' ? 10 : 7;
+  const ageUpSec = diff === 'imperial' ? 68 : diff === 'veteran' ? 85 : 155;
+  const waveInterval = diff === 'imperial' ? 31 : diff === 'veteran' ? 37 : 48;
 
   const villagers = enemyUnits.filter((u) => u.kind === 'villager');
   const military = enemyUnits.filter((u) => u.kind !== 'villager');
@@ -1902,21 +2179,40 @@ function stepEnemyAI(state: GameState) {
       [8, 5],
     ]);
   }
-  if (persona === 'monk_abbot' && !hasKind('monastery') && state.timeSec >= 48) {
+  if (persona === 'monk_abbot' && !hasKind('monastery') && state.timeSec >= 46) {
     tryPlaceAround('monastery', [
       [7, 5],
       [4, 5],
       [6, 5],
     ]);
-  } else if (!hasKind('barracks') && state.timeSec >= 52) {
-    tryPlaceAround('barracks', [
+  }
+
+  const secondaryBld: BuildingKind =
+    persona === 'viking_jarl'
+      ? 'archery_range'
+      : 'barracks';
+  if (!hasKind(secondaryBld) && state.timeSec >= 52) {
+    tryPlaceAround(secondaryBld, [
       [7, 5],
       [4, 5],
       [8, 5],
+      [3, 5],
     ]);
   }
 
-  if (!hasKind('watchtower') && state.timeSec >= 65 && res.wood >= 80) {
+  const tertiaryBld: BuildingKind =
+    persona === 'knight_baron' ? 'archery_range' : 'stable';
+  if (!hasKind(tertiaryBld) && state.timeSec >= 78 && res.wood >= 85) {
+    tryPlaceAround(tertiaryBld, [
+      [8, 4],
+      [3, 4],
+      [8, 5],
+      [3, 5],
+    ]);
+  }
+
+  const towerSec = diff === 'standard' ? 115 : 65;
+  if (!hasKind('watchtower') && state.timeSec >= towerSec && res.wood >= 80) {
     tryPlaceAround('watchtower', [
       [6, 6],
       [5, 6],
@@ -1926,7 +2222,9 @@ function stepEnemyAI(state: GameState) {
 
   // Advance to Castle Age if the enemy treasury can afford it
   if ((state.ages?.enemy ?? 1) < 2 && state.timeSec >= ageUpSec) {
-    cmdAdvanceAge(state, 'enemy');
+    if (cmdAdvanceAge(state, 'enemy')) {
+      emitEnemyWarlordTaunt(state, '11', 'Hahaha! My Keep rises to Castle Age!');
+    }
   }
 
   // 3. Train persona & adaptive counter units smoothly
@@ -1939,12 +2237,13 @@ function stepEnemyAI(state: GameState) {
     ).length;
 
     if (
+      (diff === 'veteran' || diff === 'imperial') &&
       (state.ages?.enemy ?? 1) >= 2 &&
       hasKind('watchtower') &&
       !military.some((u) => u.kind === 'trebuchet') &&
       cmdTrainUnit(state, 'enemy', 'trebuchet')
     ) {
-      // Queued siege trebuchet
+      // Queued siege trebuchet on Veteran/Imperial
     } else if (
       (diff === 'veteran' || diff === 'imperial') &&
       playerKnights >= 2 &&
@@ -1962,7 +2261,12 @@ function stepEnemyAI(state: GameState) {
     } else if (persona === 'longbow_earl') {
       cmdTrainUnit(state, 'enemy', 'archer') || cmdTrainUnit(state, 'enemy', 'pikeman');
     } else if (persona === 'knight_baron') {
-      cmdTrainUnit(state, 'enemy', 'knight') || cmdTrainUnit(state, 'enemy', 'militia');
+      const enemyKnights = military.filter((u) => u.kind === 'knight').length;
+      if (diff !== 'standard' || enemyKnights < 2) {
+        cmdTrainUnit(state, 'enemy', 'knight') || cmdTrainUnit(state, 'enemy', 'militia');
+      } else {
+        cmdTrainUnit(state, 'enemy', 'militia') || cmdTrainUnit(state, 'enemy', 'knight');
+      }
     } else if (persona === 'monk_abbot') {
       const hasMonk = military.some((u) => u.kind === 'monk');
       if (!hasMonk) cmdTrainUnit(state, 'enemy', 'monk');
@@ -2014,7 +2318,7 @@ function stepEnemyAI(state: GameState) {
 
   if (state.enemyWaveTimer <= 0 && military.length >= 3) {
     state.enemyWaveTimer = waveInterval;
-    const waveSize = diff === 'imperial' ? 6 : diff === 'veteran' ? 5 : 4;
+    const waveSize = diff === 'imperial' ? 6 : diff === 'veteran' ? 5 : 3;
     const raiders = military
       .filter((m) => !state.relics?.some((r) => r.carrierUnitId === m.id))
       .slice(0, Math.min(waveSize, military.length));
@@ -2036,8 +2340,53 @@ function stepEnemyAI(state: GameState) {
         '#fca5a5',
         1.8,
       );
+      emitEnemyWarlordTaunt(state, '14', 'Start the game already! Forward!');
     }
   }
+}
+
+function isNearTeamDropoff(state: GameState, team: Team, x: number, y: number): boolean {
+  for (const b of state.buildings) {
+    if (b.team !== team || b.hp <= 0 || !b.built) continue;
+    if (b.kind !== 'town_center' && b.kind !== 'homestead') continue;
+    const cx = b.tileX + b.size / 2;
+    const cy = b.tileY + b.size / 2;
+    if (Math.hypot(x - cx, y - cy) <= 2.65) return true;
+  }
+  return false;
+}
+
+function damageWildBoar(
+  state: GameState,
+  boar: WildHorse,
+  dmg: number,
+  attacker: Unit | null,
+  team: Team,
+): boolean {
+  boar.hp = (boar.hp ?? 55) - dmg;
+  boar.animPhase += 0.35;
+  if (boar.hp > 0) {
+    if (attacker) {
+      const wasCalm = boar.aggroUnitId == null;
+      boar.aggroUnitId = attacker.id;
+      boar.leashTimer = 8.5;
+      if (wasCalm && team === 'player') {
+        addCallout(state, boar.x, boar.y - 0.35, 'SNORT! Boar Charging!', '#fca5a5', 1.3);
+      }
+    }
+    return false;
+  }
+
+  boar.hp = 0;
+  boar.aggroUnitId = null;
+  state.resources[team].food += 120;
+  if (team === 'player') {
+    state.stats.boarsHunted = (state.stats.boarsHunted ?? 0) + 1;
+    state.stats.foodGathered += 120;
+    addCallout(state, boar.x, boar.y - 0.35, 'Boar Hunted! +120 Food', '#fde68a', 1.8);
+    emitSound(state, 'sword_hit');
+  }
+  return true;
 }
 
 function stepWildHorses(
@@ -2054,13 +2403,19 @@ function stepWildHorses(
   for (const animal of state.horses) {
     const faunaKind = animal.kind ?? 'horse';
 
-    // 1. Wild Boar: contested flank big-game hunt (-20 HP/sec per nearby hunter -> +120 Food)
+    // 1. Wild Boar: clickable, feisty lurable big-game hunt (+120 Food, counter-charges & leashes)
     if (faunaKind === 'boar') {
       animal.hp = animal.hp ?? 55;
       animal.maxHp = animal.maxHp ?? 55;
+      const homeX = animal.homeX ?? animal.x;
+      const homeY = animal.homeY ?? animal.y;
+      animal.homeX = homeX;
+      animal.homeY = homeY;
+      animal.attackCooldown = Math.max(0, (animal.attackCooldown ?? 0) - dt);
 
       let huntingCount = 0;
       let killerTeam: Team | null = null;
+      let nearestHunter: Unit | null = null;
       let nearestHunterDist = Infinity;
       for (const u of state.units) {
         if (u.hp <= 0 || u.kind === 'monk') continue;
@@ -2070,6 +2425,7 @@ function stepWildHorses(
           if (d < nearestHunterDist) {
             nearestHunterDist = d;
             killerTeam = u.team;
+            nearestHunter = u;
           }
           const fdx = animal.x - u.x;
           const fdy = animal.y - u.y;
@@ -2082,55 +2438,80 @@ function stepWildHorses(
       }
 
       if (huntingCount > 0 && killerTeam) {
-        animal.hp -= 20 * huntingCount * dt;
-        animal.animPhase += dt * 8.5;
-        animal.wanderTimer = 0.9;
-        animal.targetX = animal.x;
-        animal.targetY = animal.y;
-        if (animal.hp <= 0) {
-          animal.hp = 0;
+        if (damageWildBoar(state, animal, 20 * huntingCount * dt, nearestHunter, killerTeam)) {
           anyBoarSlain = true;
-          state.resources[killerTeam].food += 120;
-          if (killerTeam === 'player') {
-            state.stats.boarsHunted = (state.stats.boarsHunted ?? 0) + 1;
-            state.stats.foodGathered += 120;
-            addCallout(state, animal.x, animal.y - 0.35, 'Boar Hunted! +120 Food', '#fde68a', 1.8);
-            emitSound(state, 'sword_hit');
-          }
+          continue;
         }
-        continue;
+      }
+
+      // Feisty Boar Chase & Tusk Gore while aggroed (lure back under Town Center arrows!)
+      if (animal.aggroUnitId != null && animal.hp > 0) {
+        animal.leashTimer = Math.max(0, (animal.leashTimer ?? 0) - dt);
+        const prey = state.units.find((u) => u.id === animal.aggroUnitId && u.hp > 0);
+        const distFromHome = Math.hypot(animal.x - homeX, animal.y - homeY);
+        if (!prey || (animal.leashTimer ?? 0) <= 0 || distFromHome > 11.5) {
+          animal.aggroUnitId = null;
+          animal.targetX = homeX;
+          animal.targetY = homeY;
+          animal.wanderTimer = 1.5;
+        } else {
+          const pdx = prey.x - animal.x;
+          const pdy = prey.y - animal.y;
+          const pdist = Math.hypot(pdx, pdy);
+          if (Math.abs(pdx - pdy) > 0.02) {
+            animal.facing = pdx - pdy >= 0 ? 1 : -1;
+          }
+          if (pdist <= 1.08) {
+            animal.animPhase += dt * 9;
+            if ((animal.attackCooldown ?? 0) <= 0) {
+              animal.attackCooldown = 1.15;
+              applyUnitHit(state, prey, 6);
+              if (prey.team === 'player') emitSound(state, 'sword_hit');
+            }
+          } else {
+            const step = Math.min(pdist - 0.85, 2.36 * dt);
+            const nx = Math.max(0.35, Math.min(state.mapSize - 0.35, animal.x + (pdx / pdist) * step));
+            const ny = Math.max(0.35, Math.min(state.mapSize - 0.35, animal.y + (pdy / pdist) * step));
+            const ntx = Math.floor(nx);
+            const nty = Math.floor(ny);
+            if (
+              inBounds(ntx, nty, state.mapSize) &&
+              isTileWalkable(state.tiles[nty * state.mapSize + ntx]) &&
+              blockedNeutral[nty * state.mapSize + ntx] === 0
+            ) {
+              animal.x = nx;
+              animal.y = ny;
+              animal.animPhase += dt * 7.5;
+            }
+          }
+          continue;
+        }
       }
 
       animal.wanderTimer -= dt;
-      let home = WILD_BOAR_CLEARINGS[0];
-      let bestHomeDist = Math.hypot(animal.x - home.x, animal.y - home.y);
-      for (let i = 1; i < WILD_BOAR_CLEARINGS.length; i++) {
-        const d = Math.hypot(animal.x - WILD_BOAR_CLEARINGS[i].x, animal.y - WILD_BOAR_CLEARINGS[i].y);
-        if (d < bestHomeDist) {
-          bestHomeDist = d;
-          home = WILD_BOAR_CLEARINGS[i];
-        }
-      }
-
-      if (animal.wanderTimer <= 0) {
+      const distHome = Math.hypot(animal.x - homeX, animal.y - homeY);
+      if (distHome > 1.1) {
+        animal.targetX = homeX;
+        animal.targetY = homeY;
+      } else if (animal.wanderTimer <= 0) {
         animal.wanderTimer = 3.0 + ((state.tick + animal.id * 7) % 4) * 0.5;
         const angle = (state.tick * 0.47 + animal.id * 2.13) % (Math.PI * 2);
         const radius = 0.25 + ((state.tick + animal.id * 3) % 3) * 0.16;
-        const candX = Math.max(0.5, Math.min(state.mapSize - 0.5, home.x + Math.cos(angle) * radius));
-        const candY = Math.max(0.5, Math.min(state.mapSize - 0.5, home.y + Math.sin(angle) * radius));
+        const candX = Math.max(0.5, Math.min(state.mapSize - 0.5, homeX + Math.cos(angle) * radius));
+        const candY = Math.max(0.5, Math.min(state.mapSize - 0.5, homeY + Math.sin(angle) * radius));
         const ctx = Math.floor(candX);
         const cty = Math.floor(candY);
         if (
           inBounds(ctx, cty, state.mapSize) &&
           isTileWalkable(state.tiles[cty * state.mapSize + ctx]) &&
           blockedNeutral[cty * state.mapSize + ctx] === 0 &&
-          Math.hypot(candX - home.x, candY - home.y) <= 0.85
+          Math.hypot(candX - homeX, candY - homeY) <= 0.85
         ) {
           animal.targetX = candX;
           animal.targetY = candY;
         } else {
-          animal.targetX = home.x;
-          animal.targetY = home.y;
+          animal.targetX = homeX;
+          animal.targetY = homeY;
         }
       }
 
@@ -2141,7 +2522,8 @@ function stepWildHorses(
         if (Math.abs(dx - dy) > 0.02) {
           animal.facing = dx - dy >= 0 ? 1 : -1;
         }
-        const step = Math.min(dist, 0.52 * dt);
+        const returnSpeed = distHome > 1.1 ? 1.45 : 0.52;
+        const step = Math.min(dist, returnSpeed * dt);
         const nx = Math.max(0.3, Math.min(state.mapSize - 0.3, animal.x + (dx / dist) * step));
         const ny = Math.max(0.3, Math.min(state.mapSize - 0.3, animal.y + (dy / dist) * step));
         const ntx = Math.floor(nx);
@@ -2153,7 +2535,7 @@ function stepWildHorses(
         ) {
           animal.x = nx;
           animal.y = ny;
-          animal.animPhase += dt * 2.6;
+          animal.animPhase += dt * (distHome > 1.1 ? 5.0 : 2.6);
         } else {
           animal.targetX = animal.x;
           animal.targetY = animal.y;
@@ -2162,7 +2544,7 @@ function stepWildHorses(
       continue;
     }
 
-    // 2. Traditional AoE herding/taming when any unit steps within 1.5 tiles (Horses & Sheep)
+    // 2. Traditional AoE herding/taming (Sheep trot home to Keep before banking Food & can be stolen!)
     if (animal.team === 'neutral') {
       let claimer: Unit | null = null;
       let bestDist = 1.5;
@@ -2178,14 +2560,24 @@ function stepWildHorses(
         animal.team = claimer.team;
         animal.wanderTimer = 0;
         if (faunaKind === 'sheep') {
-          state.resources[claimer.team].food += 45;
-          if (claimer.team === 'player') {
-            state.stats.sheepHerded = (state.stats.sheepHerded ?? 0) + 1;
-            state.stats.foodGathered += 45;
-            addCallout(state, animal.x, animal.y - 0.3, 'Sheep Herded! +45 Food', '#fde68a', 1.6);
-            emitSound(state, 'villager_spawn');
+          if (isNearTeamDropoff(state, claimer.team, animal.x, animal.y)) {
+            animal.foodBanked = true;
+            state.resources[claimer.team].food += 45;
+            if (claimer.team === 'player') {
+              state.stats.sheepHerded = (state.stats.sheepHerded ?? 0) + 1;
+              state.stats.foodGathered += 45;
+              addCallout(state, animal.x, animal.y - 0.3, 'Sheep Herded! +45 Food', '#fde68a', 1.6);
+              emitSound(state, 'villager_spawn');
+            }
+          } else {
+            animal.foodBanked = false;
+            if (claimer.team === 'player') {
+              addCallout(state, animal.x, animal.y - 0.3, 'Sheep Found! Trotting to Keep', '#d9f99d', 1.5);
+              emitSound(state, 'villager_spawn');
+            }
           }
         } else {
+          animal.foodBanked = true;
           state.resources[claimer.team].food += 35;
           if (claimer.team === 'player') {
             state.stats.horsesTamed = (state.stats.horsesTamed ?? 0) + 1;
@@ -2193,6 +2585,34 @@ function stepWildHorses(
             addCallout(state, animal.x, animal.y - 0.3, 'Horse Tamed! +35 Food', '#fde68a', 1.6);
             emitSound(state, 'military_spawn');
           }
+        }
+      }
+    } else if (faunaKind === 'sheep' && !animal.foodBanked) {
+      // Unescorted field sheep can be intercepted & stolen by an opposing Scout!
+      const guarded = state.units.some(
+        (u) => u.team === animal.team && u.hp > 0 && Math.hypot(u.x - animal.x, u.y - animal.y) <= 2.3,
+      );
+      if (!guarded) {
+        const thief = state.units.find(
+          (u) => u.team !== animal.team && u.hp > 0 && Math.hypot(u.x - animal.x, u.y - animal.y) <= 1.45,
+        );
+        if (thief) {
+          animal.team = thief.team;
+          animal.wanderTimer = 0;
+          if (thief.team === 'player') {
+            addCallout(state, animal.x, animal.y - 0.3, 'Sheep Stolen! Trotting Home', '#fde047', 1.5);
+            emitSound(state, 'villager_spawn');
+          }
+        }
+      }
+      if (isNearTeamDropoff(state, animal.team, animal.x, animal.y)) {
+        animal.foodBanked = true;
+        state.resources[animal.team].food += 45;
+        if (animal.team === 'player') {
+          state.stats.sheepHerded = (state.stats.sheepHerded ?? 0) + 1;
+          state.stats.foodGathered += 45;
+          addCallout(state, animal.x, animal.y - 0.3, 'Sheep Penned! +45 Food', '#fde68a', 1.6);
+          emitSound(state, 'villager_spawn');
         }
       }
     }
@@ -2682,7 +3102,7 @@ export function stepGame(state: GameState, dt: number) {
             } else if (hasCustomRally) {
               u.order = { type: 'move', tx: b.rallyX, ty: b.rallyY, attackMove: false };
             } else {
-              const nearWood = findNearestResourceTile(state, 'wood', sx, sy, 5.5);
+              const nearWood = findNearestResourceTile(state, 'wood', sx, sy, 5.5, 'player');
               if (nearWood) {
                 u.order = { type: 'gather', tileX: nearWood.x, tileY: nearWood.y, resource: 'wood' };
               }
@@ -2710,14 +3130,25 @@ export function stepGame(state: GameState, dt: number) {
       b.attackTimer = Math.max(0, b.attackTimer - dt);
       if (b.attackTimer <= 0) {
         const civ = getCivForTeam(state, b.team);
-        let range = bSpec.attackRange + (civ === 'teutons' ? 1.5 : 0);
-        if (state.spec.modifier === 'fletchers_wind') range += 1.0;
+        const range = getEffectiveBuildingRange(state.spec, b.team, b.kind);
         const bellActive =
           b.team === 'player' && b.kind === 'town_center' && (state.townBellSec ?? 0) > 0;
-        const dmg =
-          Math.round(bSpec.attackDamage * (civ === 'teutons' ? 1.35 : 1.0)) + (bellActive ? 3 : 0);
         const cx = b.tileX + b.size / 2;
         const cy = b.tileY + b.size / 2;
+        let garrisonBonus = 0;
+        if (b.kind === 'town_center') {
+          let nearVills = 0;
+          for (const v of state.units) {
+            if (v.team === b.team && v.hp > 0 && v.kind === 'villager') {
+              if (Math.hypot(v.x - cx, v.y - cy) <= 2.8) nearVills++;
+            }
+          }
+          garrisonBonus = Math.min(4, nearVills);
+        }
+        const dmg =
+          Math.round(bSpec.attackDamage * (civ === 'teutons' ? 1.35 : 1.0)) +
+          garrisonBonus +
+          (bellActive ? 3 : 0);
 
         let target: Unit | null = null;
         let bestDist = range;
@@ -2744,6 +3175,31 @@ export function stepGame(state: GameState, dt: number) {
             damage: dmg,
             targetUnitId: target.id,
           });
+        } else if (state.horses && state.horses.length > 0) {
+          // Town Center & Watchtower bolts also help fell an aggroed charging Wild Boar lured home!
+          const chargingBoar = state.horses.find(
+            (h) =>
+              h.kind === 'boar' &&
+              (h.hp ?? 0) > 0 &&
+              h.aggroUnitId != null &&
+              Math.hypot(h.x - cx, h.y - cy) <= range,
+          );
+          if (chargingBoar) {
+            b.attackTimer = bellActive ? bSpec.attackCooldownSec * 0.58 : bSpec.attackCooldownSec;
+            state.projectiles.push({
+              id: state.nextId++,
+              team: b.team,
+              kind: 'bolt',
+              fromX: cx,
+              fromY: cy,
+              toX: chargingBoar.x,
+              toY: chargingBoar.y,
+              progress: 0,
+              speed: 9.5,
+              damage: dmg,
+              targetBoarId: chargingBoar.id,
+            });
+          }
         }
       }
     }
@@ -2794,7 +3250,11 @@ export function stepGame(state: GameState, dt: number) {
           speed: 7,
           damage: 0,
         });
-      } else if (u.order.type === 'idle' && u.monkCooldown <= 0) {
+      } else if (
+        u.order.type === 'idle' &&
+        u.monkCooldown <= 0 &&
+        getTeamPop(state, u.team).current < POP_HARD_CAP
+      ) {
         // Auto-Wololo nearby enemy units in range!
         const nearbyEnemy = findNearestEnemyUnit(state, u, st.range);
         if (nearbyEnemy && nearbyEnemy.kind !== 'monk') {
@@ -2860,8 +3320,8 @@ export function stepGame(state: GameState, dt: number) {
               state,
               unitBlocked,
               u,
-              nearBld.tileX + nearBld.size / 2,
-              nearBld.tileY + nearBld.size / 2,
+              nearBld.tileX,
+              nearBld.tileY,
               dt,
               nearBld.size,
             );
@@ -2882,8 +3342,15 @@ export function stepGame(state: GameState, dt: number) {
 
     if (u.order.type === 'build') {
       const site = state.buildings.find((b) => b.id === (u.order as { buildingId: number }).buildingId);
-      if (!site || site.hp <= 0 || site.built) {
+      if (!site || site.hp <= 0) {
         u.order = { type: 'idle' };
+        continue;
+      }
+      if (site.built) {
+        u.order =
+          site.kind === 'farm' && u.kind === 'villager'
+            ? { type: 'farm', buildingId: site.id }
+            : { type: 'idle' };
         continue;
       }
       const dist = distanceToBuilding(u.x, u.y, site);
@@ -2899,7 +3366,10 @@ export function stepGame(state: GameState, dt: number) {
           site.built = true;
           site.hp = site.maxHp;
           if (site.kind === 'farm') site.attackTimer = 2.5;
-          u.order = { type: 'idle' };
+          u.order =
+            site.kind === 'farm' && u.kind === 'villager'
+              ? { type: 'farm', buildingId: site.id }
+              : { type: 'idle' };
           if (site.team === 'player') {
             state.stats.buildingsBuilt++;
             emitSound(state, 'build_done');
@@ -2915,6 +3385,177 @@ export function stepGame(state: GameState, dt: number) {
         }
       } else {
         moveUnitToward(state, unitBlocked, u, site.tileX, site.tileY, dt, site.size);
+      }
+      continue;
+    }
+
+    if (u.order.type === 'farm') {
+      const farmId = u.order.buildingId;
+      const farm = state.buildings.find(
+        (b) => b.id === farmId && b.team === u.team && b.hp > 0 && b.kind === 'farm' && b.built,
+      );
+      if (!farm) {
+        u.order = { type: 'idle' };
+        continue;
+      }
+      if (u.carryAmount >= 10 && u.carryKind === 'food') {
+        const drop = findNearestDropoff(state, u.team, u.x, u.y);
+        if (!drop) {
+          u.order = { type: 'idle' };
+          continue;
+        }
+        if (distanceToBuilding(u.x, u.y, drop) <= 1.35) {
+          state.resources[u.team].food += u.carryAmount;
+          if (u.team === 'player') {
+            state.stats.foodGathered += u.carryAmount;
+            addCallout(
+              state,
+              drop.tileX + drop.size / 2,
+              drop.tileY + 0.3,
+              `+${u.carryAmount} Wheat`,
+              '#fde68a',
+              1.0,
+            );
+          }
+          u.carryAmount = 0;
+          u.carryKind = null;
+          u.path = [];
+        } else {
+          moveUnitToward(state, unitBlocked, u, drop.tileX, drop.tileY, dt, drop.size);
+        }
+        continue;
+      }
+
+      // Gently walk the tilled furrows of the 1x1 Wheat Farm plot like classic AoE II farmers
+      const furrowPhase = (state.timeSec * 0.65 + u.id * 1.7) % (Math.PI * 2);
+      const fx = farm.tileX + 0.5 + Math.cos(furrowPhase) * 0.24;
+      const fy = farm.tileY + 0.5 + Math.sin(furrowPhase) * 0.24;
+      const dFarm = Math.hypot(fx - u.x, fy - u.y);
+      if (dFarm <= 0.72) {
+        if (dFarm > 0.08) {
+          const step = Math.min(dFarm, 0.55 * dt);
+          u.x += ((fx - u.x) / dFarm) * step;
+          u.y += ((fy - u.y) / dFarm) * step;
+          if (Math.abs(fx - u.x - (fy - u.y)) > 0.02) {
+            u.facing = fx - u.x - (fy - u.y) >= 0 ? 1 : -1;
+          }
+        }
+        u.animPhase += dt * 7.2;
+        u.harvestTimer += dt * 3.4;
+        if (u.harvestTimer >= 2) {
+          u.harvestTimer -= 2;
+          u.carryKind = 'food';
+          u.carryAmount = Math.min(10, u.carryAmount + 2);
+        }
+      } else {
+        moveUnitToward(state, unitBlocked, u, farm.tileX + 0.5, farm.tileY + 0.5, dt, 1);
+      }
+      continue;
+    }
+
+    if (u.order.type === 'repair') {
+      const bId = u.order.buildingId;
+      const site = state.buildings.find(
+        (b) => b.id === bId && b.team === u.team && b.hp > 0 && b.built,
+      );
+      if (!site || site.hp >= site.maxHp) {
+        if (site && site.hp >= site.maxHp) site.hp = site.maxHp;
+        u.order =
+          site && site.kind === 'farm' && u.kind === 'villager'
+            ? { type: 'farm', buildingId: site.id }
+            : { type: 'idle' };
+        continue;
+      }
+      const dist = distanceToBuilding(u.x, u.y, site);
+      if (dist <= 1.3) {
+        if (state.resources[u.team].wood <= 0) {
+          if (u.team === 'player') {
+            addCallout(state, site.tileX + site.size / 2, site.tileY + 0.3, 'Need Wood to Repair', '#fca5a5', 1.2);
+          }
+          u.order = { type: 'idle' };
+          continue;
+        }
+        u.animPhase += dt * 7.5;
+        u.harvestTimer += dt * 24;
+        if (u.harvestTimer >= 6) {
+          const heal = Math.min(6, site.maxHp - site.hp);
+          site.hp = Math.min(site.maxHp, site.hp + heal);
+          u.harvestTimer -= 6;
+          if ((state.tick + u.id) % 4 === 0 && state.resources[u.team].wood > 0) {
+            state.resources[u.team].wood = Math.max(0, state.resources[u.team].wood - 1);
+          }
+          if (u.team === 'player' && state.tick % 24 === 0) {
+            emitSound(state, 'wood_chop');
+          }
+          if (site.hp >= site.maxHp) {
+            site.hp = site.maxHp;
+            if (u.team === 'player') {
+              addCallout(
+                state,
+                site.tileX + site.size / 2,
+                site.tileY + 0.3,
+                `${BUILDINGS[site.kind].shortName} Repaired!`,
+                '#86efac',
+                1.3,
+              );
+            }
+            u.order =
+              site.kind === 'farm' && u.kind === 'villager'
+                ? { type: 'farm', buildingId: site.id }
+                : { type: 'idle' };
+          }
+        }
+      } else {
+        moveUnitToward(state, unitBlocked, u, site.tileX, site.tileY, dt, site.size);
+      }
+      continue;
+    }
+
+    if (u.order.type === 'hunt_boar') {
+      const boarId = u.order.boarId;
+      const boar = state.horses?.find(
+        (h) => h.id === boarId && h.kind === 'boar' && (h.hp === undefined || h.hp > 0),
+      );
+      if (!boar || (u.team === 'player' && !isPointVisibleToPlayer(state, boar.x, boar.y))) {
+        u.order = { type: 'idle' };
+        continue;
+      }
+      const huntRange = u.kind === 'villager' ? 2.6 : Math.max(1.3, st.range + 0.2);
+      const dBoar = Math.hypot(boar.x - u.x, boar.y - u.y);
+      if (dBoar <= huntRange) {
+        u.facing = boar.x - u.x - (boar.y - u.y) >= 0 ? 1 : -1;
+        if (u.attackTimer <= 0) {
+          const huntDmg = u.kind === 'villager' ? 6 : Math.max(6, st.damage);
+          u.attackTimer = u.kind === 'villager' ? 1.1 : st.attackCooldownSec;
+          if (huntRange > 1.55) {
+            state.projectiles.push({
+              id: state.nextId++,
+              team: u.team,
+              kind: u.kind === 'trebuchet' ? 'boulder' : 'arrow',
+              fromX: u.x,
+              fromY: u.y,
+              toX: boar.x,
+              toY: boar.y,
+              progress: 0,
+              speed: 8.5,
+              damage: huntDmg,
+              targetBoarId: boar.id,
+            });
+            // Pull boar aggro immediately when hunter looses arrow so luring feels snappy!
+            const wasCalm = boar.aggroUnitId == null;
+            boar.aggroUnitId = u.id;
+            boar.leashTimer = 8.5;
+            if (wasCalm && u.team === 'player') {
+              addCallout(state, boar.x, boar.y - 0.35, 'SNORT! Boar Charging!', '#fca5a5', 1.3);
+            }
+            if (u.team === 'player') emitSound(state, 'bow_shoot');
+          } else {
+            damageWildBoar(state, boar, huntDmg, u, u.team);
+            if (u.team === 'player') emitSound(state, 'sword_hit');
+          }
+        }
+      } else {
+        moveUnitToward(state, unitBlocked, u, boar.x, boar.y, dt);
       }
       continue;
     }
@@ -2967,7 +3608,7 @@ export function stepGame(state: GameState, dt: number) {
       // Walk to resource tile (or adjacent shore bank for Pond Fish) and harvest
       const tile = state.tiles[tileY * state.mapSize + tileX];
       if (!tile || tile.amount <= 0 || tileToResource(tile.kind) !== resource) {
-        const nextTile = findNearestResourceTile(state, resource, u.x, u.y, 7);
+        const nextTile = findNearestResourceTile(state, resource, u.x, u.y, 7, u.team);
         if (nextTile) {
           u.order = { type: 'gather', tileX: nextTile.x, tileY: nextTile.y, resource };
           u.path = [];
@@ -3015,7 +3656,7 @@ export function stepGame(state: GameState, dt: number) {
     if (u.order.type === 'attack_unit') {
       const targetId = u.order.targetId;
       const target = state.units.find((other) => other.id === targetId && other.hp > 0 && other.team !== u.team);
-      if (!target) {
+      if (!target || (u.team === 'player' && !isPointVisibleToPlayer(state, target.x, target.y))) {
         u.order = { type: 'idle' };
         continue;
       }
@@ -3061,7 +3702,16 @@ export function stepGame(state: GameState, dt: number) {
       const target = state.units.find(
         (other) => other.id === targetId && other.hp > 0 && other.team !== u.team,
       );
-      if (!target) {
+      if (!target || (u.team === 'player' && !isPointVisibleToPlayer(state, target.x, target.y))) {
+        u.convertTargetId = null;
+        u.convertProgress = 0;
+        u.order = { type: 'idle' };
+        continue;
+      }
+      if (getTeamPop(state, u.team).current >= POP_HARD_CAP) {
+        if (u.team === 'player' && u.convertTargetId !== null) {
+          addCallout(state, u.x, u.y - 0.3, 'Pop Cap Full!', '#fca5a5', 1.2);
+        }
         u.convertTargetId = null;
         u.convertProgress = 0;
         u.order = { type: 'idle' };
@@ -3099,9 +3749,12 @@ export function stepGame(state: GameState, dt: number) {
             }
             if (state.spec.modifier === 'wololo_sabbath') {
               state.resources.player.gold += 50;
+              state.stats.goldGathered += 50;
               addCallout(state, target.x, target.y - 0.9, '+50 Gold Relic!', '#fde047', 1.5);
             }
             emitSound(state, 'wololo');
+          } else {
+            emitEnemyWarlordTaunt(state, '30', 'Wololo! Your soldier serves my Keep!', 'wololo');
           }
         }
       } else {
@@ -3162,6 +3815,13 @@ export function stepGame(state: GameState, dt: number) {
       } else if (p.targetBuildingId !== undefined) {
         const b = state.buildings.find((bld) => bld.id === p.targetBuildingId && bld.hp > 0);
         if (b && p.damage > 0) applyBuildingHit(state, b, p.damage);
+      } else if (p.targetBoarId !== undefined && state.horses) {
+        const boar = state.horses.find(
+          (h) => h.id === p.targetBoarId && h.kind === 'boar' && (h.hp ?? 0) > 0,
+        );
+        if (boar && p.damage > 0) {
+          damageWildBoar(state, boar, p.damage, null, p.team);
+        }
       }
       state.projectiles.splice(i, 1);
     }
@@ -3170,16 +3830,65 @@ export function stepGame(state: GameState, dt: number) {
   // 4. Prune dead entities & decay callouts
   state.units = state.units.filter((u) => u.hp > 0);
   state.buildings = state.buildings.filter((b) => b.hp > 0);
+  if (state.horses) {
+    state.horses = state.horses.filter((h) => h.kind !== 'boar' || (h.hp ?? 55) > 0);
+  }
   for (let i = state.callouts.length - 1; i >= 0; i--) {
     state.callouts[i].ttl -= dt;
     if (state.callouts[i].ttl <= 0) state.callouts.splice(i, 1);
   }
 
-  // 5. Step Rival AI once per second (disabled in peaceful base_builder mode)
-  if (state.mode !== 'base_builder') {
+  // 5. Step Rival AI once per second (asymmetric garrison AI in raid; full warlord AI in skirmish)
+  if (state.mode === 'raid') {
+    if (state.tick % 20 === 0 && state.outcome === 'playing') {
+      stepRaidDefenderGarrison(state);
+    }
+  } else if (state.mode !== 'base_builder') {
     state.enemyWaveTimer -= dt;
     if (state.tick % 20 === 0 && state.outcome === 'playing') {
       stepEnemyAI(state);
+    }
+  }
+
+  // 5b. Pocket Session Clock Climax (2:45 Raid Timer / 4:30 Daily Siege Sudden Death Tiebreak)
+  if (state.outcome === 'playing' && state.mode === 'raid' && state.timeSec >= RAID_TIME_LIMIT_SEC) {
+    const { destructionPct } = computeRaidDestruction(state);
+    state.outcome = destructionPct >= 50 ? 'victory' : 'defeat';
+    recordTimelinePoint(state);
+    emitSound(state, state.outcome === 'victory' ? 'victory' : 'defeat');
+  } else if (state.outcome === 'playing' && state.mode === 'skirmish') {
+    if (!state.suddenDeathWarned && state.timeSec >= SUDDEN_DEATH_SEC - 30) {
+      state.suddenDeathWarned = true;
+      const pTc = state.buildings.find((b) => b.team === 'player' && b.kind === 'town_center');
+      addCallout(
+        state,
+        pTc ? pTc.tileX + 1 : 9.5,
+        pTc ? pTc.tileY + 0.4 : 12,
+        'FINAL 30s — Relic & Keep Tiebreak!',
+        '#fde047',
+        2.6,
+      );
+      emitSound(state, 'war_horn');
+    }
+    if (state.timeSec >= SUDDEN_DEATH_SEC) {
+      const pRelics = state.relics?.filter((r) => r.owner === 'player').length ?? 0;
+      const eRelics = state.relics?.filter((r) => r.owner === 'enemy').length ?? 0;
+      const pTc = state.buildings.find((b) => b.team === 'player' && b.kind === 'town_center');
+      const eTc = state.buildings.find((b) => b.team === 'enemy' && b.kind === 'town_center');
+      const pKeepPct = pTc && pTc.maxHp > 0 ? pTc.hp / pTc.maxHp : 0;
+      const eKeepPct = eTc && eTc.maxHp > 0 ? eTc.hp / eTc.maxHp : 0;
+      let playerWins = false;
+      if (pRelics !== eRelics) {
+        playerWins = pRelics > eRelics;
+      } else if (Math.abs(pKeepPct - eKeepPct) > 0.05) {
+        playerWins = pKeepPct > eKeepPct;
+      } else {
+        playerWins =
+          computeTeamPowerScore(state, 'player') >= computeTeamPowerScore(state, 'enemy');
+      }
+      state.outcome = playerWins ? 'victory' : 'defeat';
+      recordTimelinePoint(state);
+      emitSound(state, playerWins ? 'victory' : 'defeat');
     }
   }
 
@@ -3218,8 +3927,7 @@ export function computeRaidDestruction(state: GameState): RaidDestructionSummary
   const rawPct = Math.max(0, Math.min(100, Math.round((damagedUnits / totalCount) * 100)));
   const destructionPct = livingEnemy.length > 0 ? Math.min(99, rawPct) : 100;
 
-  const tcRazed =
-    state.outcome === 'victory' || !livingEnemy.some((b) => b.kind === 'town_center');
+  const tcRazed = !livingEnemy.some((b) => b.kind === 'town_center');
   let stars = 0;
   if (destructionPct >= 50) stars++;
   if (tcRazed) stars++;
@@ -3257,11 +3965,12 @@ export function computeScoreSummary(state: GameState): ScoreSummary {
         : 1;
 
   const base = victory ? 1600 : 250;
-  const speedBonus = victory ? Math.max(0, Math.round((250 - t) * 8)) : 0;
+  const speedBonus = victory ? Math.max(0, Math.round((310 - t) * 7)) : 0;
+  const cappedWololos = Math.min(6, state.stats.wololoConversions);
   const combatBonus =
     state.stats.enemyUnitsSlain * 55 +
     state.stats.enemyBuildingsRazed * 110 +
-    state.stats.wololoConversions * 200 +
+    cappedWololos * 200 +
     (state.stats.relicsCaptured ?? 0) * 175 -
     state.stats.unitsLost * 20;
   const diffMult =
@@ -3304,19 +4013,29 @@ export function computeScoreSummary(state: GameState): ScoreSummary {
   };
 }
 
-export function formatChronicleComment(state: GameState, streak = 1): string {
+export function formatChronicleComment(
+  state: GameState,
+  streak = 1,
+  bountyBonusScore = 0,
+): string {
   const s = computeScoreSummary(state);
+  const totalScore = s.score + (s.victory ? Math.max(0, Math.round(bountyBonusScore)) : 0);
   const mins = Math.floor(s.timeSec / 60);
   const secs = String(s.timeSec % 60).padStart(2, '0');
   const crownStr = s.victory ? '👑'.repeat(s.crowns) + '▫️'.repeat(3 - s.crowns) : '💀 Fallen Keep';
-  const title = state.spec.isCustom
-    ? `Custom Skirmish "${state.spec.mapName}"`
-    : `Daily Siege #${state.spec.puzzleNumber} (${state.spec.mapName})`;
+  const title =
+    state.mode === 'raid'
+      ? `Citadel Raid "${state.spec.mapName}"`
+      : state.spec.isArchiveDaily
+        ? `Archive Siege #${state.spec.puzzleNumber} (${state.spec.mapName})`
+        : state.spec.isCustom
+          ? `Custom Skirmish "${state.spec.mapName}"`
+          : `Daily Siege #${state.spec.puzzleNumber} (${state.spec.mapName})`;
   const wololoNote =
     state.stats.wololoConversions > 0 ? ` · ✨ ${state.stats.wololoConversions} Wololo'd` : '';
   return [
     `🏰 **Pocket Empires** — ${title}`,
-    `${crownStr} · ⏱️ ${mins}:${secs} · **${s.score.toLocaleString()} pts** · 🔥 Streak ${streak}`,
+    `${crownStr} · ⏱️ ${mins}:${secs} · **${totalScore.toLocaleString()} pts** · 🔥 Streak ${streak}`,
     `${s.strategyIcon} Strategy: *${s.strategyLabel}*${wololoNote}`,
   ].join('\n');
 }

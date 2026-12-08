@@ -163,6 +163,9 @@ export type UnitOrder =
   | { type: 'idle' }
   | { type: 'move'; tx: number; ty: number; attackMove: boolean }
   | { type: 'gather'; tileX: number; tileY: number; resource: ResourceKind }
+  | { type: 'farm'; buildingId: number }
+  | { type: 'repair'; buildingId: number }
+  | { type: 'hunt_boar'; boarId: number }
   | { type: 'build'; buildingId: number }
   | { type: 'attack_unit'; targetId: number }
   | { type: 'attack_building'; buildingId: number }
@@ -203,6 +206,7 @@ export interface Projectile {
   damage: number;
   targetUnitId?: number;
   targetBuildingId?: number;
+  targetBoarId?: number;
 }
 
 export interface FloatingCallout {
@@ -241,8 +245,9 @@ export interface SkirmishSpec {
   modifier: DailyModifierId;
   parSec: number;
   startingGoldBonus?: number;
-  chokepointStyle: 'twin_fords' | 'central_bridge' | ' canyon_pass' | 'open_steppe';
+  chokepointStyle: 'twin_fords' | 'central_bridge' | 'canyon_pass' | 'open_steppe';
   difficulty?: DifficultyId;
+  isArchiveDaily?: boolean;
   isCustom?: boolean;
   customPrompt?: string;
 }
@@ -304,6 +309,12 @@ export interface WildHorse {
   coat: 'chestnut' | 'dapple' | 'bay' | 'wool' | 'tusk';
   hp?: number;
   maxHp?: number;
+  foodBanked?: boolean;
+  aggroUnitId?: number | null;
+  homeX?: number;
+  homeY?: number;
+  leashTimer?: number;
+  attackCooldown?: number;
   facing: number;
   animPhase: number;
   wanderTimer: number;
@@ -378,6 +389,8 @@ export interface GameState {
   enemyBuildStage: number;
   lastUnderAttackHornSec: number;
   recentTauntSec: number;
+  lastEnemyTauntSec?: number;
+  suddenDeathWarned?: boolean;
   ghostBreach?: {
     username: string;
     timeSec: number;
@@ -585,13 +598,13 @@ export const BUILDINGS: Record<BuildingKind, BuildingCostSpec> = {
     hotkey: 'H',
     size: 2,
     cost: { wood: 250 },
-    maxHp: 750,
+    maxHp: 1000,
     buildTimeSec: 20,
     popProvided: 10,
     vision: 6.2,
-    attackDamage: 7,
+    attackDamage: 9,
     attackRange: 4.8,
-    attackCooldownSec: 1.15,
+    attackCooldownSec: 1.08,
     description: 'Heart of your empire. Trains Villagers, stores all resources, and fires defensive arrows.',
   },
   homestead: {

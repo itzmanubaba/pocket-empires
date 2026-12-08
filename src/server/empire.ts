@@ -220,7 +220,7 @@ function toCommunityDto(stored: StoredCommunityStats): CommunityWarStatsDto {
 
 function computeActiveStreak(profile: StoredPlayerProfile, dateKey: string): number {
   if (profile.streak <= 0 || !profile.lastWinDate) return 0;
-  if (profile.lastWinDate === dateKey || profile.lastWinDate === yesterdayDateKey(dateKey)) {
+  if (profile.lastWinDate >= dateKey || profile.lastWinDate === yesterdayDateKey(dateKey)) {
     return profile.streak;
   }
   return 0;
@@ -437,7 +437,12 @@ export async function recordMatchCompletion(
         boardMap[cleanUser] = candidate;
       }
 
-      if (profile.lastWinDate === opts.dateKey) {
+      if (profile.lastWinDate && opts.dateKey < profile.lastWinDate) {
+        nextProfile = {
+          streak: Math.max(1, profile.streak),
+          lastWinDate: profile.lastWinDate,
+        };
+      } else if (profile.lastWinDate === opts.dateKey) {
         nextProfile = {
           streak: Math.max(1, profile.streak),
           lastWinDate: opts.dateKey,
@@ -638,6 +643,7 @@ const VALID_MILITARY_UNITS: Partial<Record<UnitKind, true>> = {
   archer: true,
   knight: true,
   monk: true,
+  trebuchet: true,
 };
 
 /**

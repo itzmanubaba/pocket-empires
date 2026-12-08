@@ -425,6 +425,40 @@ const HOME_OVERLAY_CSS = `
 .pe-raid-attack-btn:active {
   transform: scale(0.96);
 }
+@media (max-height: 700px) {
+  .pe-home-overlay {
+    padding: 10px 12px;
+  }
+  .pe-home-center-stack {
+    max-height: calc(100dvh - 16px);
+    gap: 5px;
+  }
+  .pe-habit-card {
+    padding: 7px 9px;
+    gap: 5px;
+  }
+  .pe-diff-pill {
+    padding: 3.5px 4px;
+    font-size: 10px;
+  }
+  .pe-bounty-chip {
+    padding: 4px 5px;
+  }
+  .pe-week-day {
+    padding: 3px 2px;
+  }
+  .pe-home-primary-cta {
+    padding: 9px 14px;
+    font-size: 12.5px;
+  }
+  .pe-home-glass-pill-btn {
+    padding: 7.5px 11px;
+    font-size: 12px;
+  }
+  .pe-raid-sheet {
+    max-height: min(30dvh, 180px);
+  }
+}
 `;
 
 const DIFFICULTY_OPTIONS: ReadonlyArray<{ id: DifficultyId; label: string; mult: string }> = [
@@ -482,6 +516,8 @@ export function WarRoomScreen({
   const topStanding = liveStandings[0] ?? null;
 
   const decree = DAILY_MODIFIERS[dailySpec.modifier];
+  const pCiv = CIVS[dailySpec.playerCiv];
+  const eCiv = CIVS[dailySpec.enemyCiv];
 
   const handleSettingsClick = () => {
     if (onOpenSettings) {
@@ -548,32 +584,46 @@ export function WarRoomScreen({
           <div
             className="pe-home-tabular"
             style={{
-              display: 'inline-flex',
+              display: 'flex',
+              flexDirection: 'column',
               alignItems: 'center',
-              gap: '5px',
-              padding: '3.5px 11px',
-              borderRadius: '999px',
-              background: 'rgba(14, 22, 32, 0.42)',
+              gap: '2px',
+              padding: '4.5px 12px',
+              borderRadius: '14px',
+              background: 'rgba(14, 22, 32, 0.48)',
               backdropFilter: 'blur(12px)',
               WebkitBackdropFilter: 'blur(12px)',
               border: '1px solid rgba(255, 255, 255, 0.24)',
-              fontSize: '11px',
-              fontWeight: 600,
+              fontSize: '10.5px',
+              fontWeight: 700,
               color: 'rgba(248, 250, 252, 0.96)',
               textShadow: '0 1px 2px rgba(0, 0, 0, 0.5)',
               boxShadow: '0 4px 14px rgba(0, 0, 0, 0.22)',
               maxWidth: '100%',
-              whiteSpace: 'nowrap',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
             }}
           >
-            <CivCrest civ={dailySpec.playerCiv} size={13} />
-            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
-              {`Daily #${dailySpec.puzzleNumber} · ${dailySpec.mapName} vs `}
-            </span>
-            <CivCrest civ={dailySpec.enemyCiv} size={13} />
-            <span>{decree.name}</span>
+            <div style={{ color: '#fde68a', fontWeight: 800 }}>
+              {`Daily #${dailySpec.puzzleNumber} · ${stripEmoji(dailySpec.mapName)}`}
+            </div>
+            <div
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexWrap: 'wrap',
+                gap: '4px',
+                fontSize: '10px',
+                color: 'rgba(226, 232, 240, 0.94)',
+              }}
+            >
+              <CivCrest civ={dailySpec.playerCiv} size={12} />
+              <span>{pCiv.name}</span>
+              <span style={{ opacity: 0.72 }}>vs</span>
+              <CivCrest civ={dailySpec.enemyCiv} size={12} />
+              <span>
+                {stripEmoji(dailySpec.aiLeaderName)} ({eCiv.name})
+              </span>
+            </div>
           </div>
         </div>
 
@@ -636,6 +686,31 @@ export function WarRoomScreen({
             />
           </div>
 
+          {/* Touch-visible Royal Decree & Civ Perk Briefing */}
+          <div
+            style={{
+              padding: '4.5px 7px',
+              borderRadius: '9px',
+              background: 'rgba(8, 12, 18, 0.44)',
+              border: '1px solid rgba(253, 224, 71, 0.22)',
+              fontSize: '9.5px',
+              lineHeight: 1.28,
+              color: 'rgba(226, 232, 240, 0.92)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '1.5px',
+            }}
+          >
+            <div>
+              <strong style={{ color: '#fde68a' }}>{stripEmoji(decree.name)}:</strong>{' '}
+              <span>{stripEmoji(decree.decree)}</span>
+            </div>
+            <div>
+              <strong style={{ color: '#93c5fd' }}>{pCiv.name} Perk:</strong>{' '}
+              <span>{stripEmoji(pCiv.perkSummary)}</span>
+            </div>
+          </div>
+
           {/* 3-Tier Tactical Difficulty Selector */}
           <div
             data-testid="war-room-difficulty-bar"
@@ -693,7 +768,21 @@ export function WarRoomScreen({
                       textOverflow: 'ellipsis',
                     }}
                   >
-                    {b.title}
+                    {stripEmoji(b.title)}
+                  </div>
+                  <div
+                    style={{
+                      fontSize: '8.5px',
+                      fontWeight: 600,
+                      color: 'rgba(203, 213, 225, 0.82)',
+                      lineHeight: 1.15,
+                      overflow: 'hidden',
+                      display: '-webkit-box',
+                      WebkitLineClamp: 2,
+                      WebkitBoxOrient: 'vertical',
+                    }}
+                  >
+                    {stripEmoji(b.description)}
                   </div>
                 </div>
               );
@@ -712,7 +801,12 @@ export function WarRoomScreen({
                   if (day.isToday) {
                     onPlayDaily();
                   } else {
-                    onPlayCustomSpec({ ...day.spec, difficulty, isCustom: true });
+                    onPlayCustomSpec({
+                      ...day.spec,
+                      difficulty,
+                      isArchiveDaily: true,
+                      isCustom: false,
+                    });
                   }
                 }}
               >
@@ -789,11 +883,25 @@ export function WarRoomScreen({
           <button
             type="button"
             data-testid="home-my-base-btn"
-            className="pe-home-glass-pill-btn"
+            className="pe-home-glass-pill-btn pe-home-tabular"
+            title={`Royal Treasury: ${careerProfile.treasury.wood}W · ${careerProfile.treasury.food}F · ${careerProfile.treasury.gold}G`}
             onClick={() => onOpenMyBase?.()}
           >
             <HomeFortSvg size={15} />
             <span>My Base</span>
+            <span
+              style={{
+                padding: '1.5px 6px',
+                borderRadius: '999px',
+                background: 'rgba(245, 166, 35, 0.16)',
+                border: '1px solid rgba(253, 224, 71, 0.35)',
+                color: '#fde68a',
+                fontSize: '9.5px',
+                fontWeight: 800,
+              }}
+            >
+              {careerProfile.treasury.gold}G
+            </span>
             {hasSavedBase && (
               <span
                 style={{

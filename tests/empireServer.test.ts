@@ -565,7 +565,7 @@ test('recordMatchCompletion rejects invalid inputs and devvit.json has valid Poc
 
   const devvitJsonPath = path.resolve(process.cwd(), 'devvit.json');
   const devvitConfig = JSON.parse(fs.readFileSync(devvitJsonPath, 'utf8'));
-  assert.equal(devvitConfig.name, 'pocket-empires');
+  assert.equal(devvitConfig.name, 'pocketempires');
   assert.equal(devvitConfig.permissions.redis, true);
   assert.equal(devvitConfig.permissions.reddit, true);
   assert.match(devvitConfig.menu.items[0].label, /Pocket Empires/);
@@ -707,4 +707,75 @@ test('Hall of Fame persists cumulative crowns across days, blocks same-day crown
   assert.equal(hub.hallOfFame[1].username, 'lancelot');
   assert.equal(hub.hallOfFame[1].totalCrowns, 3);
   assert.equal(hub.raidCitadels.length, DEFAULT_SEEDED_BASES.length);
+});
+
+test('savePlayerBase preserves trebuchet in garrison and older archive dateKey never resets active streak', async () => {
+  const redis = createFakeRedis();
+  const { reddit } = createFakeReddit();
+
+  const saved = await savePlayerBase(redis, {
+    owner: 'barbarossa',
+    empireName: 'Counterweight Bastion',
+    civ: 'teutons',
+    biome: 'highlands',
+    buildings: [
+      { kind: 'town_center', tileX: 9, tileY: 12 },
+      { kind: 'watchtower', tileX: 9, tileY: 10 },
+    ],
+    garrison: ['trebuchet', 'pikeman', 'archer'],
+  });
+  assert.ok(saved);
+  assert.deepEqual(saved.garrison, ['trebuchet', 'pikeman', 'archer']);
+
+  await recordMatchCompletion(redis, reddit, {
+    subredditName: 'PocketEmpires',
+    username: 'barbarossa',
+    dateKey: '2026-11-20',
+    victory: true,
+    score: 2100,
+    timeSec: 120,
+    crowns: 3,
+    strategy: 'Counterweight Siege',
+    wololos: 0,
+  });
+  const d2 = await recordMatchCompletion(redis, reddit, {
+    subredditName: 'PocketEmpires',
+    username: 'barbarossa',
+    dateKey: '2026-11-21',
+    victory: true,
+    score: 2300,
+    timeSec: 115,
+    crowns: 3,
+    strategy: 'Counterweight Siege',
+    wololos: 1,
+  });
+  assert.equal(d2.streak, 2);
+
+  // Submitting an older past dateKey must never roll lastWinDate backward or reset streak to 1
+  const pastReplay = await recordMatchCompletion(redis, reddit, {
+    subredditName: 'PocketEmpires',
+    username: 'barbarossa',
+    dateKey: '2026-11-18',
+    victory: true,
+    score: 1950,
+    timeSec: 130,
+    crowns: 2,
+    strategy: 'Counterweight Siege',
+    wololos: 0,
+  });
+  assert.equal(pastReplay.streak, 2);
+
+  // Winning Nov 22 still increments active streak cleanly from 2 -> 3
+  const d3 = await recordMatchCompletion(redis, reddit, {
+    subredditName: 'PocketEmpires',
+    username: 'barbarossa',
+    dateKey: '2026-11-22',
+    victory: true,
+    score: 2500,
+    timeSec: 108,
+    crowns: 3,
+    strategy: 'Counterweight Siege',
+    wololos: 1,
+  });
+  assert.equal(d3.streak, 3);
 });

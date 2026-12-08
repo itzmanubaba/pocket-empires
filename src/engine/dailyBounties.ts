@@ -32,7 +32,7 @@ const ECONOMY_BOUNTIES: ReadonlyArray<DailyBounty> = [
   {
     id: 'herd_fauna',
     title: 'Pastoral Scout',
-    description: 'Herd 2 Sheep or Wild Horses',
+    description: 'Herd or Hunt 2 Fauna',
     icon: 'food',
     category: 'economy',
     target: 2,
@@ -145,7 +145,11 @@ export function generateDailyBounties(spec: SkirmishSpec): DailyBounty[] {
     spec.modifier === 'wololo_sabbath'
       ? TACTICAL_BOUNTIES[0]
       : pick(rng, TACTICAL_BOUNTIES);
-  const mastery = pick(rng, MASTERY_BOUNTIES);
+  const masteryPool =
+    tactical.id === 'castle_victory' && spec.parSec < 155
+      ? MASTERY_BOUNTIES.filter((b) => b.id !== 'par_victory')
+      : MASTERY_BOUNTIES;
+  const mastery = pick(rng, masteryPool);
 
   return [econ, tactical, mastery];
 }
@@ -155,7 +159,10 @@ export function evaluateDailyBounties(
   bounties: readonly DailyBounty[] = generateDailyBounties(state.spec),
 ): EvaluatedDailyBounty[] {
   const won = state.outcome === 'victory';
-  const faunaCount = (state.stats.sheepHerded ?? 0) + (state.stats.horsesTamed ?? 0);
+  const faunaCount =
+    (state.stats.sheepHerded ?? 0) +
+    (state.stats.horsesTamed ?? 0) +
+    (state.stats.boarsHunted ?? 0);
   const relics = state.stats.relicsCaptured ?? 0;
 
   return bounties.map((b) => {

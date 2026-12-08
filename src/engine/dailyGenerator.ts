@@ -76,9 +76,27 @@ const MAP_SUFFIXES = [
 const CHOKE_STYLES: readonly SkirmishSpec['chokepointStyle'][] = [
   'twin_fords',
   'central_bridge',
-  ' canyon_pass',
+  'canyon_pass',
   'open_steppe',
 ];
+
+const CIV_PERSONAS: Record<CivId, readonly AIPersonaId[]> = {
+  britons: ['longbow_earl'],
+  franks: ['knight_baron'],
+  byzantines: ['monk_abbot', 'longbow_earl'],
+  vikings: ['viking_jarl'],
+  teutons: ['knight_baron', 'monk_abbot'],
+  mongols: ['knight_baron', 'longbow_earl'],
+};
+
+const BIOME_CHOKES: Record<BiomeId, readonly SkirmishSpec['chokepointStyle'][]> = {
+  sherwood: ['twin_fords', 'central_bridge'],
+  black_forest: ['central_bridge', 'canyon_pass'],
+  gold_rush: ['twin_fords', 'open_steppe', 'central_bridge'],
+  highlands: ['canyon_pass', 'central_bridge'],
+  autumn_steppe: ['open_steppe', 'twin_fords'],
+  oasis: ['twin_fords', 'open_steppe'],
+};
 
 export const PLAYER_TC_POS = { x: 9, y: 12 } as const;
 export const ENEMY_TC_POS = { x: 5, y: 2 } as const;
@@ -94,18 +112,18 @@ export function generateDailySpec(dateKey = todayDateKey()): SkirmishSpec {
   if (enemyCiv === playerCiv) {
     enemyCiv = CIV_LIST[(CIV_LIST.indexOf(playerCiv) + 1 + Math.floor(rng() * 4)) % CIV_LIST.length];
   }
-  const aiPersona = pick(rng, PERSONAS);
+  const aiPersona = pick(rng, CIV_PERSONAS[enemyCiv]);
   const aiLeaderName = pick(rng, LEADER_NAMES[aiPersona]);
   const modifier = pick(rng, MODIFIER_LIST);
-  const chokepointStyle =
-    biome === 'autumn_steppe'
-      ? 'open_steppe'
-      : biome === 'highlands'
-        ? ' canyon_pass'
-        : pick(rng, CHOKE_STYLES);
+  const chokepointStyle = pick(rng, BIOME_CHOKES[biome]);
 
   const mapName = `${pick(rng, MAP_PREFIXES[biome])} ${pick(rng, MAP_SUFFIXES)}`;
-  const parSec = chokepointStyle === 'open_steppe' ? 125 : 140;
+  const parSec =
+    chokepointStyle === 'open_steppe'
+      ? 165
+      : chokepointStyle === 'canyon_pass'
+        ? 190
+        : 180;
 
   return {
     seed,
@@ -165,7 +183,7 @@ export function decodeSkirmishCode(code: string): SkirmishSpec | null {
     aiPersona,
     aiLeaderName,
     modifier,
-    parSec: 135,
+    parSec: 180,
     chokepointStyle,
     isCustom: true,
     customPrompt: `Challenge Code ${clean}`,
@@ -225,7 +243,7 @@ export function buildMapTiles(spec: SkirmishSpec): MapTile[] {
         if ((x <= 2 || x >= 13) && sum === 15) {
           setTileKind(tiles, x, y, 'water', 0);
         }
-      } else if (spec.chokepointStyle === ' canyon_pass') {
+      } else if (spec.chokepointStyle === 'canyon_pass') {
         if (sum === 15) {
           setTileKind(tiles, x, y, 'cliff', 0);
         }
@@ -244,7 +262,7 @@ export function buildMapTiles(spec: SkirmishSpec): MapTile[] {
       setSymmetric(tiles, c, 15 - c, 'shallows', 0);
       setSymmetric(tiles, c, 14 - c, 'road', 0);
     }
-  } else if (spec.chokepointStyle === ' canyon_pass') {
+  } else if (spec.chokepointStyle === 'canyon_pass') {
     // Twin mountain passes
     for (const c of [4, 5, 10, 11]) {
       setSymmetric(tiles, c, 15 - c, 'road', 0);

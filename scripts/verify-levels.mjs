@@ -56,7 +56,7 @@ const {
 } = await import('../src/engine/sim.ts');
 
 const VALID_PERSONAS = new Set(['longbow_earl', 'knight_baron', 'viking_jarl', 'monk_abbot']);
-const VALID_CHOKES = new Set(['twin_fords', 'central_bridge', ' canyon_pass', 'open_steppe']);
+const VALID_CHOKES = new Set(['twin_fords', 'central_bridge', 'canyon_pass', 'open_steppe']);
 
 let failures = 0;
 function fail(msg) {

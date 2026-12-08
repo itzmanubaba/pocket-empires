@@ -36,8 +36,12 @@ const {
 } = await import('../src/engine/dailyGenerator.ts');
 const { buildBlockedGrid, findPath, isTileWalkable } = await import('../src/engine/pathfinding.ts');
 const {
+  POP_HARD_CAP,
+  RAID_TIME_LIMIT_SEC,
+  SUDDEN_DEATH_SEC,
   canPlaceBuilding,
   cmdAdvanceAge,
+  cmdAttackEnemyKeep,
   cmdCancelQueueItem,
   cmdDemolishBuilding,
   cmdIssueOrder,
@@ -55,6 +59,7 @@ const {
   exportBaseBlueprint,
   formatChronicleComment,
   getEffectiveBuildingCost,
+  getEffectiveBuildingRange,
   getEffectiveUnitCost,
   getEffectiveUnitStats,
   getTeamPop,
@@ -64,11 +69,15 @@ const { generateDailyBounties, evaluateDailyBounties } = await import(
   '../src/engine/dailyBounties.ts'
 );
 const {
+  CAREER_SCHEMA_VERSION,
+  DEFAULT_STARTER_TREASURY,
   IMPERIAL_RANKS,
   buildRecentWeekLedger,
   createEmptyCareerProfile,
   getCareerRankInfo,
   recordCareerMatch,
+  sanitizeCareerProfile,
+  shiftUtcDateKey,
 } = await import('../src/engine/career.ts');
 const {
   buildLiveDailyStandings,
@@ -1136,5 +1145,422 @@ describe('Sacred Relics, Rally Points, Queue Refund, Town Bell, Bounties & Caree
     const serverRival = computeRivalChallenge(serverMerged, 4219, 112, spec.parSec);
     assert.equal(serverRival.playerRank, 1);
     assert.match(serverRival.headline, /Reigning #1 Sovereign Today/);
+  });
+});
+
+describe('Phase 1 Fairness, Fog of War, Pop Cap & Archive Progression', () => {
+  test('Fog of War blocks blind radar targeting, drops hidden unit lock, and guards terminal commands', () => {
+    const state = createInitialState(
+      makeNeutralSpec({
+        playerCiv: 'teutons',
+        modifier: 'fletchers_wind',
+        chokepointStyle: 'canyon_pass',
+      }),
+    );
+
+    assert.equal(
+      getEffectiveBuildingRange(state.spec, 'player', 'watchtower'),
+      BUILDINGS.watchtower.attackRange + 1.5 + 1.0,
+    );
+
+    const playerScout = state.units.find((u) => u.team === 'player' && u.kind === 'scout')!;
+    const enemyScout = state.units.find((u) => u.team === 'enemy' && u.kind === 'scout')!;
+    const enemyTc = state.buildings.find((b) => b.team === 'enemy' && b.kind === 'town_center')!;
+
+    // Enemy scout at northern base (6.5, 5.2) is in black shroud (fog === 0, outside player LoS)
+    enemyScout.x = 6.5;
+    enemyScout.y = 2.5;
+    state.fog[2 * state.mapSize + 6] = 0;
+    const blindUnitClick = cmdIssueOrder(state, 'player', [playerScout.id], 6, 2);
+    assert.equal(blindUnitClick, 'move', 'Clicking shrouded enemy unit must not radar-lock');
+
+    const blindBuildingClick = cmdIssueOrder(
+      state,
+      'player',
+      [playerScout.id],
+      enemyTc.tileX,
+      enemyTc.tileY,
+    );
+    assert.equal(blindBuildingClick, 'move', 'Clicking unexplored enemy Keep must not radar-lock');
+
+    // Bring enemy scout into player scout vision -> attack locks; move enemy into grey fog -> lock drops
+    enemyScout.x = playerScout.x;
+    enemyScout.y = playerScout.y - 2.0;
+    assert.equal(
+      cmdIssueOrder(
+        state,
+        'player',
+        [playerScout.id],
+        Math.floor(enemyScout.x),
+        Math.floor(enemyScout.y),
+      ),
+      'attack',
+    );
+    assert.equal(playerScout.order.type, 'attack_unit');
+
+    enemyScout.x = 2.5;
+    enemyScout.y = 2.5;
+    state.fog[2 * state.mapSize + 2] = 1;
+    stepGame(state, 0.05);
+    assert.equal(playerScout.order.type, 'idle', 'Expected unit to drop lock when target enters fog');
+
+    // Terminal state guards on cmdAttackEnemyKeep and cmdTriggerTaunt
+    state.outcome = 'victory';
+    const tauntsBefore = state.stats.tauntsUsed;
+    assert.equal(cmdAttackEnemyKeep(state, 'player'), 0);
+    cmdTriggerTaunt(state, '30');
+    assert.equal(state.stats.tauntsUsed, tauntsBefore);
+  });
+
+  test('Monk Wololo credits goldGathered under wololo_sabbath and respects POP_HARD_CAP', () => {
+    const state = createInitialState(makeNeutralSpec({ modifier: 'wololo_sabbath' }));
+    state.enemyWaveTimer = 999;
+
+    const monk: typeof state.units[number] = {
+      id: state.nextId++,
+      team: 'player',
+      kind: 'monk',
+      x: 4.5,
+      y: 10.5,
+      hp: 48,
+      maxHp: 48,
+      order: { type: 'idle' },
+      path: [],
+      pathCooldown: 0,
+      attackTimer: 0,
+      harvestTimer: 0,
+      carryKind: null,
+      carryAmount: 0,
+      convertTargetId: null,
+      convertProgress: 0,
+      monkCooldown: 0,
+      facing: 1,
+      animPhase: 0,
+    };
+    const targetA: typeof state.units[number] = {
+      ...monk,
+      id: state.nextId++,
+      team: 'enemy',
+      kind: 'knight',
+      x: 4.5,
+      y: 7.5,
+      hp: 138,
+      maxHp: 138,
+      attackTimer: 99,
+    };
+    state.units.push(monk, targetA);
+
+    const goldGatheredBefore = state.stats.goldGathered;
+    assert.equal(cmdIssueOrder(state, 'player', [monk.id], 4, 7), 'convert');
+    for (let i = 0; i < 80 && targetA.team === 'enemy'; i++) {
+      state.enemyWaveTimer = 999;
+      stepGame(state, 0.05);
+    }
+    assert.equal(targetA.team, 'player');
+    assert.equal(state.stats.goldGathered, goldGatheredBefore + 50);
+
+    // Fill player population to POP_HARD_CAP (22) and verify Monk refuses to exceed cap
+    while (getTeamPop(state, 'player').current < POP_HARD_CAP) {
+      state.units.push({
+        ...monk,
+        id: state.nextId++,
+        team: 'player',
+        kind: 'militia',
+        x: 10.5,
+        y: 13.5,
+        hp: 85,
+        maxHp: 85,
+      });
+    }
+    assert.equal(getTeamPop(state, 'player').current, POP_HARD_CAP);
+
+    monk.monkCooldown = 0;
+    const targetB: typeof state.units[number] = {
+      ...targetA,
+      id: state.nextId++,
+      team: 'enemy',
+      x: 4.5,
+      y: 7.5,
+    };
+    state.units.push(targetB);
+    assert.equal(cmdIssueOrder(state, 'player', [monk.id], 4, 7), 'convert');
+    for (let i = 0; i < 80; i++) {
+      state.enemyWaveTimer = 999;
+      stepGame(state, 0.05);
+    }
+    assert.equal(targetB.team, 'enemy', 'Conversion must cancel at POP_HARD_CAP');
+    assert.equal(getTeamPop(state, 'player').current, POP_HARD_CAP);
+  });
+
+  test('Archive Daily saves Crowns to career.days[dateKey] and formatChronicleComment includes bounty bonus', () => {
+    const archiveSpec = makeNeutralSpec({
+      dateKey: '2026-11-18',
+      puzzleNumber: 107,
+      mapName: 'Ford of Acre',
+      parSec: 150,
+      isArchiveDaily: true,
+      isCustom: false,
+    });
+    const state = createInitialState(archiveSpec);
+    state.outcome = 'victory';
+    state.timeSec = 120;
+
+    const baseSummary = computeScoreSummary(state);
+    const totalWithBounties = baseSummary.score + 450;
+    const { nextProfile } = recordCareerMatch(
+      createEmptyCareerProfile(),
+      state,
+      ['b1', 'b2'],
+      totalWithBounties,
+    );
+    assert.equal(nextProfile.days['2026-11-18']?.crowns, 3);
+    assert.equal(nextProfile.days['2026-11-18']?.bestScore, totalWithBounties);
+    assert.equal(nextProfile.totalCrowns, 3);
+
+    const comment = formatChronicleComment(state, 4, 450);
+    assert.match(comment, /Archive Siege #107 \(Ford of Acre\)/);
+    assert.ok(
+      comment.includes(totalWithBounties.toLocaleString()),
+      `Expected comment to include total score ${totalWithBounties.toLocaleString()}, got:\n${comment}`,
+    );
+  });
+});
+
+describe('Phase 2 & Phase 3 Pocket Ritual, Procedural Coherence, Save Migration & AoE Mechanics', () => {
+  test('200-seed procedural sweep guarantees determinism, thematic Civ/Biome pairings, and 3-min par window', () => {
+    const allowedPersonas: Record<string, string[]> = {
+      britons: ['longbow_earl'],
+      franks: ['knight_baron'],
+      byzantines: ['monk_abbot', 'longbow_earl'],
+      vikings: ['viking_jarl'],
+      teutons: ['knight_baron', 'monk_abbot'],
+      mongols: ['knight_baron', 'longbow_earl'],
+    };
+
+    const seeds = new Set<number>();
+    for (let i = 0; i < 200; i++) {
+      const dateKey = shiftUtcDateKey('2026-06-01', i);
+      const spec1 = generateDailySpec(dateKey);
+      const spec2 = generateDailySpec(dateKey);
+      assert.deepEqual(spec1, spec2);
+      seeds.add(spec1.seed);
+
+      assert.ok(
+        allowedPersonas[spec1.enemyCiv].includes(spec1.aiPersona),
+        `${dateKey}: incoherent enemyCiv=${spec1.enemyCiv} vs aiPersona=${spec1.aiPersona}`,
+      );
+      assert.notEqual(
+        `${spec1.biome}:${spec1.chokepointStyle}`,
+        'black_forest:open_steppe',
+        `${dateKey}: Black Forest must never roll open_steppe`,
+      );
+      assert.notEqual(
+        `${spec1.biome}:${spec1.chokepointStyle}`,
+        'oasis:canyon_pass',
+        `${dateKey}: Mirage Oasis must never roll canyon_pass`,
+      );
+      assert.ok(spec1.parSec >= 165 && spec1.parSec <= 190);
+    }
+    assert.ok(seeds.size >= 198, `Expected distinct daily seeds across 200 days, got ${seeds.size}`);
+  });
+
+  test('v1 career save migrates to v2 Royal Treasury and match plunder persists into My Base', () => {
+    // Legacy v1 save missing schemaVersion & treasury
+    const legacyV1Raw = {
+      xp: 420,
+      totalWins: 2,
+      totalCrowns: 5,
+      totalWololos: 3,
+      totalRelics: 1,
+      days: {},
+    };
+    const migrated = sanitizeCareerProfile(legacyV1Raw);
+    assert.equal(migrated.schemaVersion, CAREER_SCHEMA_VERSION);
+    assert.deepEqual(migrated.treasury, DEFAULT_STARTER_TREASURY);
+
+    const state = createInitialState(makeNeutralSpec({ parSec: 180, isCustom: false }));
+    state.outcome = 'victory';
+    state.timeSec = 155;
+    const summary = computeScoreSummary(state);
+    const { nextProfile, plunderGained } = recordCareerMatch(migrated, state, [], summary.score);
+    assert.ok(plunderGained.wood > 0 && plunderGained.food > 0 && plunderGained.gold > 0);
+    assert.equal(nextProfile.treasury.gold, DEFAULT_STARTER_TREASURY.gold + plunderGained.gold);
+
+    const roundTripped = sanitizeCareerProfile(JSON.parse(JSON.stringify(nextProfile)));
+    assert.deepEqual(roundTripped.treasury, nextProfile.treasury);
+
+    const myBaseState = createBaseBuilderState(null, 'Commander', roundTripped.treasury);
+    assert.deepEqual(myBaseState.resources.player, roundTripped.treasury);
+  });
+
+  test('clickable Wild Boar lures & counter-charges under Keep bolts; outer Sheep trot home & can be stolen', () => {
+    const state = createInitialState(makeNeutralSpec());
+    state.enemyWaveTimer = 999;
+
+    // 1. Clickable Wild Boar lure with a Villager hunting bow
+    const boar = state.horses!.find((h) => h.kind === 'boar')!;
+    const hunter = state.units.find((u) => u.team === 'player' && u.kind === 'villager')!;
+    for (const u of state.units) {
+      if (u.id !== hunter.id) {
+        u.order = { type: 'idle' };
+        if (u.kind !== 'villager') {
+          u.x = u.team === 'player' ? 14.5 : 1.5;
+          u.y = u.team === 'player' ? 14.5 : 1.5;
+        }
+      }
+    }
+    hunter.x = boar.x + 1.8;
+    hunter.y = boar.y + 0.5;
+    hunter.attackTimer = 0;
+
+    const huntOrder = cmdIssueOrder(
+      state,
+      'player',
+      [hunter.id],
+      Math.floor(boar.x),
+      Math.floor(boar.y),
+    );
+    assert.equal(huntOrder, 'attack');
+    assert.equal(hunter.order.type, 'hunt_boar');
+
+    stepGame(state, 0.05);
+    assert.equal(boar.aggroUnitId, hunter.id, 'Expected Boar to aggro onto hunting villager');
+
+    // Run hunter back toward Player Town Center — Boar gives chase and TC bolts help fell it!
+    const playerTc = state.buildings.find((b) => b.team === 'player' && b.kind === 'town_center')!;
+    const boarStartDistToTc = Math.hypot(boar.x - (playerTc.tileX + 1), boar.y - (playerTc.tileY + 1));
+    cmdIssueOrder(state, 'player', [hunter.id], playerTc.tileX + 1, playerTc.tileY + 2);
+    for (let i = 0; i < 40; i++) {
+      state.enemyWaveTimer = 999;
+      stepGame(state, 0.05);
+    }
+    const boarAfterDistToTc = Math.hypot(boar.x - (playerTc.tileX + 1), boar.y - (playerTc.tileY + 1));
+    assert.ok(boarAfterDistToTc < boarStartDistToTc, 'Expected charging Boar to chase hunter toward Keep');
+
+    // 2. Outer-pasture Sheep claims without instant food teleport, can be stolen if unguarded, and banks at Keep
+    const outerSheep = state.horses!.find(
+      (h) => h.kind === 'sheep' && h.team === 'neutral' && h.x > 12,
+    );
+    assert.ok(outerSheep, 'Expected contested outer-pasture sheep');
+    const scout = state.units.find((u) => u.team === 'player' && u.kind === 'scout')!;
+    const foodBeforeOuter = state.resources.player.food;
+    scout.x = outerSheep.x + 0.2;
+    scout.y = outerSheep.y + 0.2;
+    stepGame(state, 0.05);
+    assert.equal(outerSheep.team, 'player');
+    assert.equal(outerSheep.foodBanked, false, 'Outer sheep must trot home before banking Food');
+    assert.equal(state.resources.player.food, foodBeforeOuter);
+
+    // Move player scout away; opposing enemy scout intercepts and steals unguarded sheep!
+    scout.x = 14.5;
+    scout.y = 14.5;
+    const enemyScout = state.units.find((u) => u.team === 'enemy' && u.kind === 'scout')!;
+    enemyScout.x = outerSheep.x + 0.2;
+    enemyScout.y = outerSheep.y + 0.2;
+    stepGame(state, 0.05);
+    assert.equal(outerSheep.team, 'enemy', 'Expected unguarded field sheep to be stealable');
+
+    // Player scout steals it back and escorts it to Player Town Center -> banks +45 Food!
+    enemyScout.x = 1.5;
+    enemyScout.y = 1.5;
+    scout.x = outerSheep.x + 0.2;
+    scout.y = outerSheep.y + 0.2;
+    stepGame(state, 0.05);
+    assert.equal(outerSheep.team, 'player');
+    outerSheep.x = playerTc.tileX + 1;
+    outerSheep.y = playerTc.tileY + 2.2;
+    const foodBeforePen = state.resources.player.food;
+    stepGame(state, 0.05);
+    assert.equal(outerSheep.foodBanked, true);
+    assert.equal(state.resources.player.food, foodBeforePen + 45);
+  });
+
+  test('Villagers auto-tend finished Farms, repair damaged Keeps, and Sudden Death / Raid caps resolve cleanly', () => {
+    const state = createInitialState(makeNeutralSpec());
+    state.enemyWaveTimer = 999;
+
+    // 1. Finishing construction on a Wheat Farm transitions builder straight into active farming
+    const farmer = state.units.find((u) => u.team === 'player' && u.kind === 'villager')!;
+    state.resources.player.wood = 200;
+    const farm = cmdPlaceBuilding(state, 'player', 'farm', 11, 13, [farmer.id]);
+    assert.ok(farm);
+    farmer.x = 11.4;
+    farmer.y = 13.4;
+    for (let i = 0; i < 200 && !farm.built; i++) {
+      state.enemyWaveTimer = 999;
+      stepGame(state, 0.05);
+    }
+    assert.equal(farm.built, true);
+    assert.equal(farmer.order.type, 'farm', 'Builder villager should immediately tend completed Farm');
+
+    // 2. Clicking a damaged Keep assigns Villager repair and restores HP
+    const playerTc = state.buildings.find((b) => b.team === 'player' && b.kind === 'town_center')!;
+    playerTc.hp = playerTc.maxHp - 40;
+    const mason = state.units.find(
+      (u) => u.team === 'player' && u.kind === 'villager' && u.id !== farmer.id,
+    )!;
+    mason.x = playerTc.tileX + 0.8;
+    mason.y = playerTc.tileY + 2.1;
+    assert.equal(
+      cmdIssueOrder(state, 'player', [mason.id], playerTc.tileX, playerTc.tileY),
+      'build',
+    );
+    assert.equal(mason.order.type, 'repair');
+    const hpBeforeRepair = playerTc.hp;
+    for (let i = 0; i < 40; i++) {
+      state.enemyWaveTimer = 999;
+      stepGame(state, 0.05);
+    }
+    assert.ok(playerTc.hp > hpBeforeRepair, 'Expected villager repair to restore Keep HP');
+
+    // 3. Sudden Death at 270s awards victory to Sacred Relic holder
+    state.relics![0].owner = 'player';
+    state.relics![1].owner = 'neutral';
+    state.timeSec = SUDDEN_DEATH_SEC - 0.02;
+    stepGame(state, 0.05);
+    assert.equal(state.outcome, 'victory');
+
+    // 4. Raid Defender AI holds walled Citadel, cmdAttackEnemyKeep crosses river to breach sealed walls, and 50%+ Raid timer resolves as victory
+    const bp = exportBaseBlueprint(createBaseBuilderState(null, 'Viper'), 'Viper', 'Viper Keep');
+    bp.buildings.push({ kind: 'watchtower', tileX: 8, tileY: 10 });
+    for (let wx = 9; wx <= 12; wx++) {
+      for (let wy = 11; wy <= 15; wy++) {
+        if (wx >= 10 && wx <= 11 && wy >= 13 && wy <= 14) continue;
+        bp.buildings.push({ kind: 'stone_wall', tileX: wx, tileY: wy });
+      }
+    }
+    const raid = createPlayerRaidState(bp, 'franks');
+    const initialEnemyBlds = raid.buildings.filter((b) => b.team === 'enemy').length;
+    cmdAttackEnemyKeep(raid, 'player');
+    for (let i = 0; i < 400; i++) {
+      stepGame(raid, 0.05);
+    }
+    assert.equal(
+      raid.buildings.filter((b) => b.team === 'enemy').length,
+      initialEnemyBlds < raid.buildings.filter((b) => b.team === 'enemy').length
+        ? -1
+        : raid.buildings.filter((b) => b.team === 'enemy').length,
+      'Raid defender citadel must not construct extra AI buildings',
+    );
+    assert.ok(
+      raid.buildings.filter((b) => b.team === 'enemy').length <= initialEnemyBlds,
+      'Raid defender citadel must never expand beyond published blueprint',
+    );
+    const wallDamagedOrBreached =
+      raid.buildings.filter((b) => b.team === 'enemy' && b.kind === 'stone_wall').length <
+        bp.buildings.filter((b) => b.kind === 'stone_wall').length ||
+      raid.buildings.some((b) => b.team === 'enemy' && b.kind === 'stone_wall' && b.hp < b.maxHp);
+    assert.ok(wallDamagedOrBreached, 'Expected raiding vanguard to cross river and batter sealed Stone Wall');
+
+    for (const b of raid.buildings) {
+      if (b.team === 'enemy' && b.kind !== 'town_center') {
+        b.hp = 0;
+        raid.stats.enemyBuildingsRazed++;
+      }
+    }
+    raid.buildings = raid.buildings.filter((b) => b.hp > 0);
+    raid.timeSec = RAID_TIME_LIMIT_SEC - 0.02;
+    stepGame(raid, 0.05);
+    assert.equal(raid.outcome, 'victory');
   });
 });

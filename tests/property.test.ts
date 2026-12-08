@@ -81,7 +81,7 @@ const PERSONA_IDS: readonly AIPersonaId[] = [
 const CHOKE_STYLES: readonly SkirmishSpec['chokepointStyle'][] = [
   'twin_fords',
   'central_bridge',
-  ' canyon_pass',
+  'canyon_pass',
   'open_steppe',
 ];
 const TEAMS: readonly Team[] = ['player', 'enemy'];
@@ -510,25 +510,51 @@ describe('Property-Based Fuzz Suite (High-Trust Playbook Layer 3)', () => {
           const enemyTc = state.buildings.find(
             (b) => b.team === 'enemy' && b.kind === 'town_center' && b.hp > 0,
           );
-          const striker = state.units.find((u) => u.team === 'player' && u.kind !== 'monk');
+          const striker = state.units.find(
+            (u) =>
+              u.team === 'player' &&
+              u.hp > 0 &&
+              u.kind !== 'monk' &&
+              u.kind !== 'archer' &&
+              u.kind !== 'trebuchet',
+          );
           if (enemyTc && striker) {
+            for (const u of state.units) {
+              if (u.order.type === 'repair' && u.order.buildingId === enemyTc.id) {
+                u.order = { type: 'idle' };
+              }
+            }
             enemyTc.hp = 1;
             striker.x = enemyTc.tileX + 1;
             striker.y = enemyTc.tileY + 2.2;
             striker.attackTimer = 0;
             cmdIssueOrder(state, 'player', [striker.id], enemyTc.tileX, enemyTc.tileY);
+            striker.order = { type: 'attack_building', buildingId: enemyTc.id };
           }
         } else if (run === 9 && tick === 180 && state.outcome === 'playing') {
           const playerTc = state.buildings.find(
             (b) => b.team === 'player' && b.kind === 'town_center' && b.hp > 0,
           );
-          const raider = state.units.find((u) => u.team === 'enemy' && u.kind !== 'monk');
+          const raider = state.units.find(
+            (u) =>
+              u.team === 'enemy' &&
+              u.hp > 0 &&
+              u.kind !== 'monk' &&
+              u.kind !== 'archer' &&
+              u.kind !== 'trebuchet',
+          );
           if (playerTc && raider) {
+            for (const u of state.units) {
+              if (u.order.type === 'repair' && u.order.buildingId === playerTc.id) {
+                u.order = { type: 'idle' };
+              }
+            }
             playerTc.hp = 1;
             raider.x = playerTc.tileX + 1;
             raider.y = playerTc.tileY - 0.2;
             raider.attackTimer = 0;
             cmdIssueOrder(state, 'enemy', [raider.id], playerTc.tileX, playerTc.tileY);
+            raider.order = { type: 'attack_building', buildingId: playerTc.id };
           }
         }
 

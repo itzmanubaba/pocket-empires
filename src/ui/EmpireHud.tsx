@@ -83,6 +83,8 @@ export interface EmpireHudProps {
   onExitToWarRoom: () => void;
   gameSpeed?: 1 | 1.5 | 2;
   onToggleSpeed?: () => void;
+  paused?: boolean;
+  onTogglePause?: () => void;
   onOpenSettings?: () => void;
   onPublishBase?: () => void;
   onDoneBaseBuilder?: () => void;
@@ -91,6 +93,7 @@ export interface EmpireHudProps {
   onAdvanceAge?: () => void;
   demolishMode?: boolean;
   onToggleDemolish?: () => void;
+  onDemolishSelectedBuilding?: (buildingId: number) => void;
   empireName?: string;
   onChangeEmpireName?: (name: string) => void;
   rallyMode?: boolean;
@@ -108,6 +111,7 @@ type TrainCardVisual =
 
 const TRAINABLE_UNITS: ReadonlyArray<{ kind: UnitKind; visual: TrainCardVisual }> = [
   { kind: 'villager', visual: { type: 'empire', icon: 'villager' } },
+  { kind: 'scout', visual: { type: 'empire', icon: 'scout' } },
   { kind: 'militia', visual: { type: 'empire', icon: 'swords' } },
   { kind: 'pikeman', visual: { type: 'empire', icon: 'pikeman' } },
   { kind: 'archer', visual: { type: 'empire', icon: 'archer' } },
@@ -220,6 +224,34 @@ function BuildCustomSvg({
       <line x1="3.6" y1="14" x2="20.4" y2="14" stroke="#334155" strokeWidth="1.15" />
       <line x1="9" y1="14" x2="9" y2="19" stroke="#334155" strokeWidth="1.15" />
       <line x1="15" y1="10.8" x2="15" y2="14" stroke="#334155" strokeWidth="1.15" />
+    </svg>
+  );
+}
+
+function PausePlaySvg({ paused, size = 13 }: { paused: boolean; size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+      style={{ flexShrink: 0 }}
+    >
+      {paused ? (
+        <polygon
+          points="7,5 19,12 7,19"
+          fill="#fde047"
+          stroke="#140f0a"
+          strokeWidth="1.4"
+          strokeLinejoin="round"
+        />
+      ) : (
+        <>
+          <rect x="6.5" y="5" width="4" height="14" rx="1.2" fill="#f1f5f9" />
+          <rect x="13.5" y="5" width="4" height="14" rx="1.2" fill="#f1f5f9" />
+        </>
+      )}
     </svg>
   );
 }
@@ -462,6 +494,8 @@ const HUD_CSS = `
   display: inline-flex;
   align-items: center;
   min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   padding: 4px 7px;
   border-radius: 999px;
   background: rgba(14, 18, 26, 0.46);
@@ -590,32 +624,111 @@ const HUD_CSS = `
 .pe-emerald-publish-btn:active {
   transform: scale(0.97);
 }
+.pe-age-label-short,
+.pe-relic-label-short {
+  display: none;
+}
+.pe-paused-banner {
+  pointer-events: auto;
+  cursor: pointer;
+  align-self: center;
+  margin-top: 4px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgba(120, 53, 15, 0.78);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(254, 240, 138, 0.75);
+  color: #fef3c7;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.36);
+}
 @media (max-width: 520px) {
   .pe-res-time-builder {
     display: none;
   }
+  .pe-age-label-long,
+  .pe-relic-label-long {
+    display: none;
+  }
+  .pe-age-label-short,
+  .pe-relic-label-short {
+    display: inline;
+  }
   .pe-hud-top-row {
-    padding: 6px 6px 0;
+    padding: 5px 5px 0;
     gap: 4px;
   }
   .pe-top-ledger {
-    padding: 4px 6px;
+    padding: 3.5px 5px;
   }
   .pe-res-strip {
-    gap: 4px;
+    gap: 3.5px;
+  }
+  .pe-res-pill {
+    font-size: 9.5px;
+    gap: 2px;
+  }
+  .pe-res-pill svg {
+    width: 10px;
+    height: 10px;
+  }
+  .pe-speed-btn {
+    padding: 2px 4.5px;
+    font-size: 9.5px;
+    gap: 1.5px;
+  }
+  .pe-speed-btn svg {
+    width: 9.5px;
+    height: 9.5px;
+  }
+  .pe-top-right-cluster {
+    gap: 3px;
   }
   .pe-emerald-publish-btn {
-    padding: 0 8px;
-    font-size: 10.5px;
+    padding: 0 7px;
+    font-size: 10px;
+    height: 27px;
   }
   .pe-glass-ctrl-btn {
-    padding: 0 6.5px;
-    font-size: 10.5px;
-    height: 28px;
+    padding: 0 6px;
+    font-size: 10px;
+    height: 27px;
   }
   .pe-glass-icon-circle {
-    width: 28px;
+    width: 27px;
     padding: 0;
+  }
+  .pe-scout-btn-compact {
+    width: 27px;
+    padding: 0;
+  }
+  .pe-scout-label {
+    display: none;
+  }
+  .pe-whisper-pill {
+    margin: 3px 0 0 6px;
+    padding: 3px 8px;
+    font-size: 10px;
+    max-width: min(310px, calc(100vw - 144px));
+  }
+  .pe-top-left-subrow {
+    margin: 3px 0 0 6px;
+    gap: 4px;
+    max-width: min(310px, calc(100vw - 144px));
+  }
+  .pe-age-up-pill,
+  .pe-age-crest-badge,
+  .pe-horse-buff-badge,
+  .pe-bell-badge {
+    height: 22px;
+    padding: 0 7px;
+    font-size: 9.5px;
   }
 }
 @media (min-width: 680px) {
@@ -1127,6 +1240,17 @@ const UNIT_ROLE_HINTS: Record<UnitKind, string> = {
   trebuchet: '90 Siege Range',
 };
 
+const UNIT_COUNTER_TAGS: Record<UnitKind, string> = {
+  villager: 'Eco',
+  scout: 'Vision',
+  militia: '2× Siege',
+  pikeman: '3× vs Cav',
+  archer: 'Ranged',
+  knight: 'Charger',
+  monk: 'Wololo',
+  trebuchet: '90 Siege',
+};
+
 export function EmpireHud({
   spec,
   mode = 'skirmish',
@@ -1147,6 +1271,8 @@ export function EmpireHud({
   onExitToWarRoom,
   gameSpeed = 1,
   onToggleSpeed,
+  paused = false,
+  onTogglePause,
   onOpenSettings,
   onPublishBase,
   onDoneBaseBuilder,
@@ -1155,6 +1281,7 @@ export function EmpireHud({
   onAdvanceAge,
   demolishMode = false,
   onToggleDemolish,
+  onDemolishSelectedBuilding,
   empireName,
   onChangeEmpireName,
   rallyMode = false,
@@ -1339,16 +1466,38 @@ export function EmpireHud({
               </>
             ) : (
               <>
+                {onTogglePause && (
+                  <button
+                    type="button"
+                    data-testid="hud-pause-btn"
+                    aria-label={paused ? 'Resume Battle' : 'Pause Battle'}
+                    aria-pressed={paused}
+                    title={paused ? 'Resume Battle [P]' : 'Tactical Pause [P]'}
+                    className="pe-glass-ctrl-btn pe-glass-icon-circle"
+                    style={
+                      paused
+                        ? {
+                            borderColor: 'rgba(253, 224, 71, 0.75)',
+                            background: 'rgba(180, 83, 9, 0.52)',
+                          }
+                        : undefined
+                    }
+                    onClick={onTogglePause}
+                  >
+                    <PausePlaySvg paused={paused} size={13} />
+                  </button>
+                )}
+
                 <button
                   type="button"
                   data-testid="hud-scout-btn"
                   aria-label="Scout"
                   title="Ask Royal Scout Advisor"
-                  className="pe-glass-ctrl-btn"
+                  className="pe-glass-ctrl-btn pe-scout-btn-compact"
                   onClick={onAskScout}
                 >
                   <EmpireIcon name="scout" size={13} />
-                  <span>Scout</span>
+                  <span className="pe-scout-label">Scout</span>
                 </button>
 
                 <button
@@ -1514,6 +1663,20 @@ export function EmpireHud({
           </div>
         </div>
 
+        {!isBaseBuilder && paused && (
+          <div style={{ display: 'flex', justifyContent: 'center' }}>
+            <button
+              type="button"
+              data-testid="hud-paused-banner"
+              className="pe-paused-banner"
+              onClick={() => onTogglePause?.()}
+            >
+              <PausePlaySvg paused size={11} />
+              <span>PAUSED — Tap or [P] to Resume</span>
+            </button>
+          </div>
+        )}
+
         {/* Slim Top-Left Citadel Name / Raid % / Castle Age / Whisper / Onboarding Micro-Pills */}
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start' }}>
           {isBaseBuilder && (
@@ -1570,7 +1733,8 @@ export function EmpireHud({
                 onClick={() => onAdvanceAge?.()}
               >
                 <CastleAgeSvg size={13} unlocked={false} />
-                <span>Castle Age · </span>
+                <span className="pe-age-label-long">Castle Age · </span>
+                <span className="pe-age-label-short">Age II · </span>
                 <span
                   style={{
                     color:
@@ -1616,8 +1780,11 @@ export function EmpireHud({
                 title="Sacred Relics enshrined — steady +Gold income"
               >
                 <EmpireIcon name="relic" size={11} />
-                <span>
+                <span className="pe-relic-label-long">
                   Relics {snapshot.relicsPlayer ?? 0}/{snapshot.relicsTotal}
+                </span>
+                <span className="pe-relic-label-short">
+                  {snapshot.relicsPlayer ?? 0}/{snapshot.relicsTotal}
                 </span>
               </div>
             )}
@@ -1633,26 +1800,6 @@ export function EmpireHud({
             )}
           </div>
 
-          {!isBaseBuilder && snapshot.ghostBreach && (
-            <button
-              type="button"
-              onClick={() => onFocusGhostBreach?.()}
-              className="pe-whisper-pill pe-hud-tabular"
-              style={{
-                cursor: 'pointer',
-                borderColor: 'rgba(192, 132, 252, 0.58)',
-                background: 'rgba(30, 18, 48, 0.62)',
-                color: '#f3e8ff',
-              }}
-              title="Tap to inspect fastest rival river breach"
-            >
-              <EmpireIcon name="bolt" size={11} />
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                u/{stripEmoji(snapshot.ghostBreach.username)} breached ({formatMmSs(snapshot.ghostBreach.timeSec)})
-              </span>
-            </button>
-          )}
-
           {whisper && (
             <div data-testid="hud-whisper-pill" className="pe-whisper-pill">
               <EmpireIcon name={whisperIconName} size={12} />
@@ -1660,7 +1807,7 @@ export function EmpireHud({
                 style={{
                   overflow: 'hidden',
                   display: '-webkit-box',
-                  WebkitLineClamp: 2,
+                  WebkitLineClamp: 1,
                   WebkitBoxOrient: 'vertical',
                 }}
               >
@@ -1669,10 +1816,39 @@ export function EmpireHud({
             </div>
           )}
 
-          {showOnboarding && (
-            <div data-testid="hud-onboarding-steps" className="pe-whisper-pill">
-              <EmpireIcon name={!done1 ? 'villager' : !done2 ? 'barracks' : 'swords'} size={11} />
-              <span>{activeOnboardingText}</span>
+          {(showOnboarding || (!isBaseBuilder && snapshot.ghostBreach)) && (
+            <div className="pe-top-left-subrow">
+              {showOnboarding && (
+                <div
+                  data-testid="hud-onboarding-steps"
+                  className="pe-whisper-pill"
+                  style={{ margin: 0 }}
+                >
+                  <EmpireIcon name={!done1 ? 'villager' : !done2 ? 'barracks' : 'swords'} size={11} />
+                  <span>{activeOnboardingText}</span>
+                </div>
+              )}
+
+              {!isBaseBuilder && snapshot.ghostBreach && (
+                <button
+                  type="button"
+                  onClick={() => onFocusGhostBreach?.()}
+                  className="pe-whisper-pill pe-hud-tabular"
+                  style={{
+                    margin: 0,
+                    cursor: 'pointer',
+                    borderColor: 'rgba(192, 132, 252, 0.58)',
+                    background: 'rgba(30, 18, 48, 0.62)',
+                    color: '#f3e8ff',
+                  }}
+                  title="Tap to inspect fastest rival river breach"
+                >
+                  <EmpireIcon name="bolt" size={11} />
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    u/{stripEmoji(snapshot.ghostBreach.username)} ({formatMmSs(snapshot.ghostBreach.timeSec)})
+                  </span>
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -1747,6 +1923,22 @@ export function EmpireHud({
                           >
                             <EmpireIcon name="bell" size={11} />
                             <span>{snapshot.townBellActive ? 'All Clear' : 'Town Bell'}</span>
+                          </button>
+                        )}
+                        {sb.kind !== 'town_center' && onDemolishSelectedBuilding && (
+                          <button
+                            type="button"
+                            data-testid="hud-demolish-selected-btn"
+                            className="pe-inspector-chip"
+                            style={{
+                              borderColor: 'rgba(248, 113, 113, 0.45)',
+                              color: '#fecaca',
+                            }}
+                            title="Demolish structure & refund 75% resources"
+                            onClick={() => onDemolishSelectedBuilding(sb.id)}
+                          >
+                            <DemolishSvg size={10} active />
+                            <span>Clear · 75%</span>
                           </button>
                         )}
                       </div>
@@ -1984,6 +2176,20 @@ export function EmpireHud({
                   >
                     {unitSpec.shortName}
                   </span>
+
+                  {hasPrereq && (
+                    <span
+                      style={{
+                        fontSize: '7.5px',
+                        fontWeight: 700,
+                        color: 'rgba(253, 230, 138, 0.78)',
+                        lineHeight: 1,
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {UNIT_COUNTER_TAGS[kind]}
+                    </span>
+                  )}
 
                   {!hasPrereq ? (
                     <span

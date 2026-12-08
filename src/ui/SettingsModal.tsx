@@ -38,6 +38,8 @@ export interface SettingsModalProps {
   inMatch?: boolean;
   muted?: boolean;
   onToggleMute?: () => void;
+  ambienceEnabled?: boolean;
+  onToggleAmbience?: () => void;
   gameSpeed?: 1 | 1.5 | 2;
   onToggleSpeed?: () => void;
   showMinimap?: boolean;
@@ -425,6 +427,8 @@ export function SettingsModal({
   career,
   community,
   aiModeLabel,
+  ambienceEnabled = true,
+  onToggleAmbience,
   onRaidPlayerBase,
   onPlayCustomSpec,
   onCraftPrompt,
@@ -645,6 +649,24 @@ export function SettingsModal({
                     <span>{muted ? 'Muted' : 'On'}</span>
                   </button>
                 </div>
+
+                {onToggleAmbience && (
+                  <div className="pe-glass-row">
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', fontWeight: 700 }}>
+                      <EmpireIcon name="scroll" size={15} />
+                      <span>Medieval Lute Ambience</span>
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="settings-toggle-ambience"
+                      aria-pressed={ambienceEnabled && !muted}
+                      className={`pe-glass-toggle-btn ${ambienceEnabled && !muted ? 'pe-glass-toggle-on' : ''}`}
+                      onClick={onToggleAmbience}
+                    >
+                      <span>{ambienceEnabled ? 'On' : 'Off'}</span>
+                    </button>
+                  </div>
+                )}
 
                 <div className="pe-glass-row">
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', fontWeight: 700 }}>
@@ -1052,12 +1074,16 @@ export function SettingsModal({
                             className="pe-glass-action-btn"
                             style={{ padding: '5px 10px', fontSize: '11px', flexShrink: 0 }}
                             onClick={() => {
-                              onPlayCustomSpec({ ...pastSpec, isCustom: true });
+                              onPlayCustomSpec({
+                                ...pastSpec,
+                                isArchiveDaily: true,
+                                isCustom: false,
+                              });
                               onClose();
                             }}
                           >
                             <EmpireIcon name="swords" size={11} />
-                            <span>Practice</span>
+                            <span>{dayCrowns > 0 ? 'Replay' : 'Siege'}</span>
                           </button>
                         </div>
                       );

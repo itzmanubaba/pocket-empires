@@ -1,6 +1,14 @@
-import type { DifficultyId, GameState, SkirmishSpec } from '../types/rts.js';
+import type { DifficultyId, GameState, Resources, SkirmishSpec } from '../types/rts.js';
 import { generateDailySpec } from './dailyGenerator.js';
-import { computeScoreSummary } from './sim.js';
+import { computeRaidDestruction, computeScoreSummary } from './sim.js';
+
+export const CAREER_SCHEMA_VERSION = 2;
+
+export const DEFAULT_STARTER_TREASURY: Readonly<Resources> = {
+  wood: 650,
+  food: 500,
+  gold: 400,
+};
 
 export interface DayCompletionRecord {
   dateKey: string;
@@ -13,11 +21,13 @@ export interface DayCompletionRecord {
 }
 
 export interface CareerProfile {
+  schemaVersion?: number;
   xp: number;
   totalWins: number;
   totalCrowns: number;
   totalWololos: number;
   totalRelics: number;
+  treasury: Resources;
   days: Record<string, DayCompletionRecord>;
 }
 
@@ -63,12 +73,30 @@ const DIFFICULTY_ORDER: Record<DifficultyId, number> = {
 
 export function createEmptyCareerProfile(): CareerProfile {
   return {
+    schemaVersion: CAREER_SCHEMA_VERSION,
     xp: 0,
     totalWins: 0,
     totalCrowns: 0,
     totalWololos: 0,
     totalRelics: 0,
+    treasury: { ...DEFAULT_STARTER_TREASURY },
     days: {},
+  };
+}
+
+function sanitizeTreasury(raw: unknown): Resources {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ...DEFAULT_STARTER_TREASURY };
+  }
+  const obj = raw as Record<string, unknown>;
+  const clampRes = (v: unknown, fallback: number) =>
+    typeof v === 'number' && Number.isFinite(v)
+      ? Math.max(0, Math.min(99999, Math.round(v)))
+      : fallback;
+  return {
+    wood: clampRes(obj.wood, DEFAULT_STARTER_TREASURY.wood),
+    food: clampRes(obj.food, DEFAULT_STARTER_TREASURY.food),
+    gold: clampRes(obj.gold, DEFAULT_STARTER_TREASURY.gold),
   };
 }
 
@@ -105,7 +133,13 @@ export function sanitizeCareerProfile(raw: unknown): CareerProfile {
     };
   }
 
+  // Versioned migration (v1 -> v2 adds persistent Royal Treasury for My Base expansion)
+  const rawVersion = typeof obj.schemaVersion === 'number' ? Math.round(obj.schemaVersion) : 1;
+  const treasury =
+    rawVersion >= 2 && obj.treasury ? sanitizeTreasury(obj.treasury) : sanitizeTreasury(obj.treasury);
+
   return {
+    schemaVersion: CAREER_SCHEMA_VERSION,
     xp: typeof obj.xp === 'number' && Number.isFinite(obj.xp) ? Math.max(0, Math.round(obj.xp)) : 0,
     totalWins:
       typeof obj.totalWins === 'number' && Number.isFinite(obj.totalWins)
@@ -123,6 +157,7 @@ export function sanitizeCareerProfile(raw: unknown): CareerProfile {
       typeof obj.totalRelics === 'number' && Number.isFinite(obj.totalRelics)
         ? Math.max(0, Math.round(obj.totalRelics))
         : 0,
+    treasury,
     days,
   };
 }
@@ -153,18 +188,71 @@ export function getCareerRankInfo(xp: number): CareerRankInfo {
   };
 }
 
+export function computeMatchTreasuryPlunder(state: GameState): Resources {
+  if (state.outcome === 'playing' || state.mode === 'base_builder') {
+    return { wood: 0, food: 0, gold: 0 };
+  }
+  if (state.mode === 'raid') {
+    const { raidStars, destructionPct } = computeRaidDestruction(state);
+    if (raidStars === 0 && state.outcome !== 'victory') {
+      return destructionPct >= 25 && state.timeSec >= 30
+        ? { wood: 35, food: 35, gold: 25 }
+        : { wood: 0, food: 0, gold: 0 };
+    }
+    const stars = Math.max(1, raidStars);
+    return {
+      wood: 75 + stars * 45,
+      food: 75 + stars * 45,
+      gold: 65 + stars * 40,
+    };
+  }
+
+  const summary = computeScoreSummary(state);
+  if (!summary.victory) {
+    return state.timeSec >= 45
+      ? { wood: 35, food: 35, gold: 25 }
+      : { wood: 0, food: 0, gold: 0 };
+  }
+
+  const isDaily = !state.spec.isCustom || Boolean(state.spec.isArchiveDaily);
+  const crowns = Math.max(1, summary.crowns);
+  if (isDaily) {
+    return {
+      wood: 90 + crowns * 35,
+      food: 90 + crowns * 35,
+      gold: 70 + crowns * 30,
+    };
+  }
+  return {
+    wood: 60 + crowns * 25,
+    food: 60 + crowns * 25,
+    gold: 45 + crowns * 20,
+  };
+}
+
 export function recordCareerMatch(
   profile: CareerProfile,
   state: GameState,
   completedBountyIds: readonly string[],
   totalScoreWithBounties: number,
-): { nextProfile: CareerProfile; xpGained: number; newlyCompletedBounties: string[] } {
+): {
+  nextProfile: CareerProfile;
+  xpGained: number;
+  newlyCompletedBounties: string[];
+  plunderGained: Resources;
+} {
   if (state.outcome === 'playing' || state.mode === 'base_builder') {
-    return { nextProfile: profile, xpGained: 0, newlyCompletedBounties: [] };
+    return {
+      nextProfile: profile,
+      xpGained: 0,
+      newlyCompletedBounties: [],
+      plunderGained: { wood: 0, food: 0, gold: 0 },
+    };
   }
 
   const summary = computeScoreSummary(state);
-  const isDaily = !state.spec.isCustom && state.mode !== 'raid';
+  const isDaily =
+    (!state.spec.isCustom || Boolean(state.spec.isArchiveDaily)) && state.mode !== 'raid';
   const diff: DifficultyId = state.spec.difficulty ?? 'standard';
   const diffBonus = summary.victory ? (diff === 'imperial' ? 120 : diff === 'veteran' ? 60 : 0) : 0;
 
@@ -211,12 +299,22 @@ export function recordCareerMatch(
     totalCrowns += rec.crowns;
   }
 
+  const plunderGained = computeMatchTreasuryPlunder(state);
+  const prevTreasury = profile.treasury ?? DEFAULT_STARTER_TREASURY;
+  const nextTreasury: Resources = {
+    wood: Math.min(99999, Math.max(0, Math.round(prevTreasury.wood + plunderGained.wood))),
+    food: Math.min(99999, Math.max(0, Math.round(prevTreasury.food + plunderGained.food))),
+    gold: Math.min(99999, Math.max(0, Math.round(prevTreasury.gold + plunderGained.gold))),
+  };
+
   const nextProfile: CareerProfile = {
+    schemaVersion: CAREER_SCHEMA_VERSION,
     xp: profile.xp + xpGained,
     totalWins: profile.totalWins + (summary.victory ? 1 : 0),
     totalCrowns,
     totalWololos: profile.totalWololos + state.stats.wololoConversions,
     totalRelics: profile.totalRelics + (state.stats.relicsCaptured ?? 0),
+    treasury: nextTreasury,
     days,
   };
 
@@ -224,6 +322,7 @@ export function recordCareerMatch(
     nextProfile,
     xpGained,
     newlyCompletedBounties,
+    plunderGained,
   };
 }
 

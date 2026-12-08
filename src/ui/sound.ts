@@ -9,6 +9,8 @@ interface AudioBus {
   ctx: AudioContext;
   master: GainNode;
   out: AudioNode;
+  ambienceGain: GainNode;
+  ambienceDuck: GainNode;
   noiseBuffer: AudioBuffer;
 }
 
@@ -18,8 +20,18 @@ type WebkitWindow = Window & {
 
 let bus: AudioBus | null = null;
 let muted = false;
+let ambienceEnabled = true;
+let nextAmbienceNoteAt = 0;
+let ambienceStepIdx = 0;
 
 const MASTER_GAIN = 0.84;
+const AMBIENCE_NOMINAL_GAIN = 0.2;
+
+// Nostalgic D-Dorian medieval gut-string lute phrase (Hz): D3, A3, D4, F4, E4, C4, A3, G3, F3, A3, C4, E4, D4, A3, G3, A3
+const MEDIEVAL_LUTE_MOTIF_HZ: readonly number[] = [
+  146.83, 220.0, 293.66, 349.23, 329.63, 261.63, 220.0, 196.0,
+  174.61, 220.0, 261.63, 329.63, 293.66, 220.0, 196.0, 220.0,
+];
 
 /** Per-event cooldowns (ms) to prevent combat/harvest audio stacking or phasing. */
 const EVENT_COOLDOWN_MS: Record<SoundEventKind, number> = {
@@ -105,8 +117,15 @@ function ensureBus(): AudioBus | null {
       master.connect(ctx.destination);
     }
 
+    const ambienceGain = ctx.createGain();
+    ambienceGain.gain.value = ambienceEnabled ? AMBIENCE_NOMINAL_GAIN : 0;
+    const ambienceDuck = ctx.createGain();
+    ambienceDuck.gain.value = 1.0;
+    ambienceGain.connect(ambienceDuck);
+    ambienceDuck.connect(master);
+
     const noiseBuffer = buildNoiseBuffer(ctx);
-    bus = { ctx, master, out, noiseBuffer };
+    bus = { ctx, master, out, ambienceGain, ambienceDuck, noiseBuffer };
 
     if (ctx.state === 'suspended' && !muted) {
       void ctx.resume().catch(() => {});
@@ -136,6 +155,37 @@ export function setMuted(m: boolean): void {
 
 export function isMuted(): boolean {
   return muted;
+}
+
+export function setAmbienceEnabled(enabled: boolean): void {
+  ambienceEnabled = enabled;
+  if (!bus) return;
+  try {
+    const t = bus.ctx.currentTime;
+    bus.ambienceGain.gain.cancelScheduledValues(t);
+    bus.ambienceGain.gain.setTargetAtTime(
+      enabled ? AMBIENCE_NOMINAL_GAIN : 0,
+      t,
+      0.08,
+    );
+  } catch {
+    // Ignore if context was closed externally
+  }
+}
+
+export function isAmbienceEnabled(): boolean {
+  return ambienceEnabled;
+}
+
+function duckAmbience(b: AudioBus, holdSec = 0.55): void {
+  try {
+    const t = b.ctx.currentTime;
+    b.ambienceDuck.gain.cancelScheduledValues(t);
+    b.ambienceDuck.gain.setTargetAtTime(0.32, t, 0.018);
+    b.ambienceDuck.gain.setTargetAtTime(1.0, t + Math.max(0.15, holdSec), 0.36);
+  } catch {
+    // Safe fallback
+  }
 }
 
 export function unlockAudio(): void {
@@ -1538,30 +1588,37 @@ export function playSoundEvent(kind: SoundEventKind): void {
         patchBowShoot(b);
         break;
       case 'wololo':
+        duckAmbience(b, 0.9);
         patchWololo(b);
         break;
       case 'war_horn':
+        duckAmbience(b, 0.8);
         patchWarHorn(b);
         break;
       case 'age_up':
+        duckAmbience(b, 1.1);
         patchAgeUp(b);
         break;
       case 'trebuchet_fire':
         patchTrebuchetFire(b);
         break;
       case 'relic_capture':
+        duckAmbience(b, 0.65);
         patchRelicCapture(b);
         break;
       case 'town_bell':
+        duckAmbience(b, 0.85);
         patchTownBell(b);
         break;
       case 'rally_set':
         patchRallySet(b);
         break;
       case 'victory':
+        duckAmbience(b, 1.5);
         patchVictory(b);
         break;
       case 'defeat':
+        duckAmbience(b, 1.5);
         patchDefeat(b);
         break;
       default: {
@@ -1577,6 +1634,7 @@ export function playSoundEvent(kind: SoundEventKind): void {
 export function playTauntSound(tauntId: TauntId): void {
   const b = activeBus();
   if (!b) return;
+  duckAmbience(b, 0.95);
 
   try {
     switch (tauntId) {
@@ -1608,4 +1666,101 @@ export function flushStateSounds(events: SoundEventKind[]): void {
     playSoundEvent(events[i]);
   }
   events.length = 0;
+}
+
+function scheduleLutePluck(b: AudioBus, freqHz: number, startSec: number, gain: number, bright: boolean): void {
+  const t0 = Math.max(b.ctx.currentTime, startSec);
+  const dur = 0.78;
+  const tEnd = t0 + dur;
+
+  const oscMain = b.ctx.createOscillator();
+  oscMain.type = 'triangle';
+  oscMain.frequency.setValueAtTime(freqHz, t0);
+
+  const oscHarm = b.ctx.createOscillator();
+  oscHarm.type = 'sine';
+  oscHarm.frequency.setValueAtTime(freqHz * 2, t0);
+
+  const harmGain = b.ctx.createGain();
+  harmGain.gain.setValueAtTime(0.24, t0);
+
+  const flt = b.ctx.createBiquadFilter();
+  flt.type = 'lowpass';
+  flt.frequency.setValueAtTime(bright ? 1280 : 940, t0);
+  flt.frequency.exponentialRampToValueAtTime(340, tEnd);
+  flt.Q.setValueAtTime(1.1, t0);
+
+  const env = b.ctx.createGain();
+  env.gain.setValueAtTime(0.0001, t0);
+  env.gain.linearRampToValueAtTime(Math.max(0.0005, gain), t0 + 0.012);
+  env.gain.exponentialRampToValueAtTime(0.0001, tEnd);
+
+  oscMain.connect(flt);
+  oscHarm.connect(harmGain);
+  harmGain.connect(flt);
+  flt.connect(env);
+  env.connect(b.ambienceGain);
+
+  oscMain.start(t0);
+  oscHarm.start(t0);
+  oscMain.stop(tEnd + 0.02);
+  oscHarm.stop(tEnd + 0.02);
+}
+
+function scheduleMeadowBreeze(b: AudioBus, startSec: number): void {
+  const t0 = Math.max(b.ctx.currentTime, startSec);
+  const dur = 1.4;
+  const src = b.ctx.createBufferSource();
+  src.buffer = b.noiseBuffer;
+
+  const flt = b.ctx.createBiquadFilter();
+  flt.type = 'bandpass';
+  flt.frequency.setValueAtTime(520, t0);
+  flt.frequency.linearRampToValueAtTime(680, t0 + dur * 0.5);
+  flt.frequency.linearRampToValueAtTime(480, t0 + dur);
+  flt.Q.setValueAtTime(1.8, t0);
+
+  const env = b.ctx.createGain();
+  env.gain.setValueAtTime(0.0001, t0);
+  env.gain.linearRampToValueAtTime(0.016, t0 + dur * 0.45);
+  env.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+
+  src.connect(flt);
+  flt.connect(env);
+  env.connect(b.ambienceGain);
+  src.start(t0);
+  src.stop(t0 + dur + 0.02);
+}
+
+/**
+ * Sample-accurate Web Audio lookahead scheduler for gentle medieval lute & meadow breeze
+ * (driven by the fixed simulation loop without timers or external audio files).
+ */
+export function stepAmbienceAudio(active: boolean, inBattle = false): void {
+  if (muted || !ambienceEnabled || !active || !bus) return;
+  if (bus.ctx.state !== 'running') return;
+
+  try {
+    const now = bus.ctx.currentTime;
+    if (nextAmbienceNoteAt < now - 0.5 || nextAmbienceNoteAt === 0) {
+      nextAmbienceNoteAt = now + 0.06;
+    }
+
+    const stepSec = 0.62;
+    while (nextAmbienceNoteAt < now + 0.35) {
+      const idx = ambienceStepIdx % MEDIEVAL_LUTE_MOTIF_HZ.length;
+      const noteHz = MEDIEVAL_LUTE_MOTIF_HZ[idx] * jitter(0.004);
+      const isDownbeat = idx % 8 === 0;
+      scheduleLutePluck(bus, noteHz, nextAmbienceNoteAt, isDownbeat ? 0.085 : 0.062, inBattle);
+      if (isDownbeat) {
+        // Soft open-fifth bass drone string (D2 = 73.42 Hz) + meadow breeze whisper
+        scheduleLutePluck(bus, 73.42, nextAmbienceNoteAt, 0.055, false);
+        scheduleMeadowBreeze(bus, nextAmbienceNoteAt);
+      }
+      ambienceStepIdx = (ambienceStepIdx + 1) % MEDIEVAL_LUTE_MOTIF_HZ.length;
+      nextAmbienceNoteAt += stepSec;
+    }
+  } catch {
+    // Never disrupt frame loop on Web Audio scheduling quirk
+  }
 }

@@ -55,7 +55,22 @@ const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..');
 const DIST_CLIENT_DIR = path.join(REPO_ROOT, 'dist', 'client');
 const FEATURE_MAP_PATH = path.join(REPO_ROOT, 'FEATURE_MAP.json');
-const CHROMIUM_PATH = process.env.CHROMIUM_PATH || '/usr/bin/chromium';
+function resolveChromiumPath() {
+  if (process.env.CHROMIUM_PATH) return process.env.CHROMIUM_PATH;
+  const candidates = [
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+    '/usr/bin/google-chrome',
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/Applications/Chromium.app/Contents/MacOS/Chromium',
+  ];
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return '/usr/bin/chromium';
+}
+
+const CHROMIUM_PATH = resolveChromiumPath();
 
 const REQUIRED_FEATURES = [
   'splash_play_cta',
@@ -541,7 +556,7 @@ async function verifySplashViewport(browser, baseUrl, featureMap, viewport, labe
  */
 async function verifyGameFlow(browser, baseUrl, featureMap, opts) {
   const { label, viewport, isMobile, screenshotsDir } = opts;
-  const shotPrefix = isMobile ? 'mobile' : 'desktop';
+  const shotPrefix = opts.shotPrefix || (isMobile ? 'mobile' : 'desktop');
   const startedAt = performance.now();
   const context = await browser.newContext({
     viewport,
@@ -944,6 +959,14 @@ async function verifyGameFlow(browser, baseUrl, featureMap, opts) {
       await loc('chronicle_rival_banner').waitFor({ state: 'visible', timeout: 5000 });
       await loc('chronicle_momentum_chart').waitFor({ state: 'visible', timeout: 5000 });
 
+      const homeActionBtn = chronicleModal.locator('role=button[name="Home"s]');
+      await homeActionBtn.waitFor({ state: 'visible', timeout: 5000 });
+      const homeBtnBox = await homeActionBtn.boundingBox();
+      assertCondition(
+        homeBtnBox !== null && homeBtnBox.y + homeBtnBox.height <= viewport.height + 1,
+        `${label}: ChronicleModal bottom CTA row clipped off viewport (${JSON.stringify(homeBtnBox)} vs height ${viewport.height}).`,
+      );
+
       await page.waitForTimeout(550);
       await waitAnimationFrames(page, 2);
       if (screenshotsDir) {
@@ -1047,6 +1070,17 @@ async function main() {
         label: 'Mobile Full Siege Flow',
         viewport: { width: 390, height: 844 },
         isMobile: true,
+        shotPrefix: 'mobile',
+        screenshotsDir,
+      }),
+    );
+
+    rows.push(
+      await verifyGameFlow(browser, server.baseUrl, featureMap, {
+        label: 'Compact Mobile Siege Flow',
+        viewport: { width: 360, height: 640 },
+        isMobile: true,
+        shotPrefix: 'mobile-compact',
         screenshotsDir,
       }),
     );

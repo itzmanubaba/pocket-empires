@@ -1,9 +1,9 @@
 import React from 'react';
-import { CIVS, type GameState } from '../types/rts.js';
+import { CIVS, type GameState, type Resources } from '../types/rts.js';
 import type { CareerRankInfo } from '../engine/career.js';
 import type { EvaluatedDailyBounty } from '../engine/dailyBounties.js';
 import type { RivalChallenge } from '../engine/leaderboardModel.js';
-import { computeScoreSummary } from '../engine/sim.js';
+import { computeRaidDestruction, computeScoreSummary } from '../engine/sim.js';
 import {
   CivCrest,
   EmpireIcon,
@@ -25,6 +25,7 @@ export interface ChronicleModalProps {
   rivalBanner?: RivalChallenge;
   careerRank?: CareerRankInfo;
   xpGained?: number;
+  plunderGained?: Resources;
   onPostComment: () => void;
   onCopyChronicle: () => void;
   onOpenLeaderboard?: () => void;
@@ -100,25 +101,25 @@ const CHRONICLE_CSS = `
 .pe-chronicle-card {
   width: 100%;
   max-width: 450px;
-  max-height: calc(100dvh - 24px);
+  max-height: calc(100dvh - 20px);
   overflow-y: auto;
   border-radius: 20px;
-  background: rgba(14, 20, 30, 0.62);
+  background: rgba(14, 20, 30, 0.72);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
   border: 1px solid rgba(255, 255, 255, 0.24);
   box-shadow:
     0 24px 60px rgba(0, 0, 0, 0.54),
     inset 0 1px 0 rgba(255, 255, 255, 0.2);
-  padding: 16px 16px 15px;
+  padding: 12px 14px 12px;
   display: flex;
   flex-direction: column;
-  gap: 11px;
+  gap: 7px;
   animation: pe-card-rise 0.22s cubic-bezier(0.2, 0.9, 0.3, 1);
 }
 .pe-crown-slot {
-  width: 46px;
-  height: 46px;
+  width: 38px;
+  height: 38px;
   border-radius: 50%;
   display: inline-flex;
   align-items: center;
@@ -139,18 +140,18 @@ const CHRONICLE_CSS = `
   animation: pe-crown-pop 0.42s cubic-bezier(0.2, 0.9, 0.25, 1.2) backwards;
 }
 .pe-stat-cell {
-  padding: 8px 10px;
-  border-radius: 12px;
+  padding: 6px 9px;
+  border-radius: 11px;
   background: rgba(255, 255, 255, 0.055);
   border: 1px solid rgba(255, 255, 255, 0.12);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1.5px;
 }
 .pe-reddit-cta {
   width: 100%;
   cursor: pointer;
-  padding: 11px 14px;
+  padding: 9px 12px;
   border-radius: 999px;
   border: 1px solid rgba(255, 168, 128, 0.65);
   background: rgba(255, 69, 0, 0.85);
@@ -158,7 +159,7 @@ const CHRONICLE_CSS = `
   -webkit-backdrop-filter: blur(10px);
   color: #ffffff;
   font-weight: 800;
-  font-size: 13px;
+  font-size: 12.5px;
   letter-spacing: 0.02em;
   box-shadow:
     0 8px 22px rgba(255, 69, 0, 0.28),
@@ -182,18 +183,33 @@ const CHRONICLE_CSS = `
 .pe-glass-modal-btn {
   flex: 1;
   cursor: pointer;
-  padding: 9px 12px;
+  padding: 7.5px 10px;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.18);
   background: rgba(255, 255, 255, 0.07);
   color: #f8fafc;
   font-weight: 700;
-  font-size: 12.5px;
+  font-size: 12px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 5px;
   transition: background 0.12s ease, border-color 0.12s ease, transform 0.08s ease;
+}
+.pe-chronicle-actions {
+  position: sticky;
+  bottom: -12px;
+  margin: 0 -14px -12px;
+  padding: 7px 14px 12px;
+  background: linear-gradient(
+    180deg,
+    rgba(14, 20, 30, 0.86) 0%,
+    rgba(14, 20, 30, 0.98) 28%
+  );
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
 }
 .pe-glass-modal-btn:hover {
   background: rgba(255, 255, 255, 0.14);
@@ -227,6 +243,7 @@ export function ChronicleModal({
   rivalBanner,
   careerRank,
   xpGained = 0,
+  plunderGained,
   onPostComment,
   onCopyChronicle,
   onOpenLeaderboard,
@@ -239,18 +256,13 @@ export function ChronicleModal({
   const totalScore = summary.score + bountyBonusScore;
   const beatPar = summary.victory && summary.timeSec <= state.spec.parSec;
   const playerCiv = CIVS[state.spec.playerCiv];
+  const enemyCiv = CIVS[state.spec.enemyCiv];
   const isRaid = state.mode === 'raid';
+  const isArchiveDaily = Boolean(state.spec.isArchiveDaily);
   const diff = state.spec.difficulty ?? 'standard';
-  const initialEnemyBlds = state.initialEnemyBuildingCount ?? 0;
-  const remainingEnemyBlds = state.buildings.filter((b) => b.team === 'enemy' && b.hp > 0).length;
-  const raidDestructionPct = summary.victory
-    ? 100
-    : initialEnemyBlds > 0
-      ? Math.min(
-          99,
-          Math.max(0, Math.round(((initialEnemyBlds - remainingEnemyBlds) / initialEnemyBlds) * 100)),
-        )
-      : 0;
+  const raidSummary = isRaid ? computeRaidDestruction(state) : null;
+  const raidDestructionPct = raidSummary ? raidSummary.destructionPct : 0;
+  const displayedCrowns = raidSummary ? raidSummary.raidStars : summary.crowns;
 
   const rawTimeline = state.timeline && state.timeline.length >= 2
     ? state.timeline
@@ -280,10 +292,12 @@ export function ChronicleModal({
 
   const subtitleLabel =
     isRaid && state.raidTargetOwner
-      ? `Player Raid vs u/${stripEmoji(state.raidTargetOwner)} · ${raidDestructionPct}% Destroyed`
-      : state.spec.isCustom
-        ? `Custom Siege · ${stripEmoji(state.spec.mapName)}`
-        : `Daily Siege #${state.spec.puzzleNumber} · ${stripEmoji(state.spec.mapName)}`;
+      ? `Citadel Raid vs u/${stripEmoji(state.raidTargetOwner)} · ${raidDestructionPct}% Destroyed`
+      : isArchiveDaily
+        ? `Archive Siege #${state.spec.puzzleNumber} · ${stripEmoji(state.spec.mapName)}`
+        : state.spec.isCustom
+          ? `Custom Siege · ${stripEmoji(state.spec.mapName)}`
+          : `Daily Siege #${state.spec.puzzleNumber} · ${stripEmoji(state.spec.mapName)}`;
 
   const postButtonContent =
     commentStatus === 'posting' ? (
@@ -338,18 +352,18 @@ export function ChronicleModal({
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'center',
-            gap: '7px',
+            gap: '4px',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
             {[1, 2, 3].map((idx) => {
-              const earned = summary.crowns >= idx;
+              const earned = displayedCrowns >= idx;
               return (
                 <div
                   key={idx}
                   className={`pe-crown-slot ${earned ? 'pe-crown-slot-earned' : ''}`}
                   style={{
-                    transform: idx === 2 ? 'translateY(-4px) scale(1.07)' : undefined,
+                    transform: idx === 2 ? 'translateY(-3px) scale(1.06)' : undefined,
                   }}
                 >
                   {earned ? (
@@ -362,7 +376,7 @@ export function ChronicleModal({
                         animationDelay: `${(idx - 1) * 140}ms`,
                       }}
                     >
-                      <EmpireIcon name="crown" size={25} />
+                      <EmpireIcon name={isRaid ? 'star' : 'crown'} size={21} />
                     </span>
                   ) : (
                     <span
@@ -374,7 +388,7 @@ export function ChronicleModal({
                         filter: 'grayscale(1)',
                       }}
                     >
-                      <EmpireIcon name="crown" size={25} />
+                      <EmpireIcon name={isRaid ? 'star' : 'crown'} size={21} />
                     </span>
                   )}
                 </div>
@@ -385,7 +399,7 @@ export function ChronicleModal({
           <div>
             <div
               style={{
-                fontSize: '10.5px',
+                fontSize: '10px',
                 fontWeight: 800,
                 textTransform: 'uppercase',
                 letterSpacing: '0.09em',
@@ -398,8 +412,8 @@ export function ChronicleModal({
             <h2
               className="pe-chronicle-serif"
               style={{
-                margin: '2px 0 0',
-                fontSize: 'clamp(19px, 4.4vw, 24px)',
+                margin: '1px 0 0',
+                fontSize: 'clamp(17px, 4vw, 21px)',
                 fontWeight: 900,
                 color: summary.victory ? '#fde68a' : '#fca5a5',
                 textShadow: '0 2px 10px rgba(0, 0, 0, 0.65)',
@@ -415,15 +429,17 @@ export function ChronicleModal({
                 justifyContent: 'center',
                 flexWrap: 'wrap',
                 gap: '5px',
-                fontSize: '11.5px',
-                color: 'rgba(226, 232, 240, 0.8)',
-                marginTop: '3px',
+                fontSize: '11px',
+                color: 'rgba(226, 232, 240, 0.84)',
+                marginTop: '2px',
               }}
             >
-              <CivCrest civ={state.spec.playerCiv} size={14} />
+              <CivCrest civ={state.spec.playerCiv} size={13} />
               <span>{playerCiv.name} vs</span>
-              <CivCrest civ={state.spec.enemyCiv} size={14} />
-              <span>{stripEmoji(state.spec.aiLeaderName)}</span>
+              <CivCrest civ={state.spec.enemyCiv} size={13} />
+              <span>
+                {stripEmoji(state.spec.aiLeaderName)} ({enemyCiv.name})
+              </span>
             </div>
           </div>
         </div>
@@ -432,15 +448,15 @@ export function ChronicleModal({
         <blockquote
           style={{
             margin: 0,
-            padding: '8px 12px',
-            borderRadius: '12px',
+            padding: '6px 10px',
+            borderRadius: '10px',
             background: 'rgba(255, 255, 255, 0.045)',
             borderLeft: `3px solid ${summary.victory ? '#f5b942' : '#ef4444'}`,
             borderTop: '1px solid rgba(255, 255, 255, 0.1)',
             borderRight: '1px solid rgba(255, 255, 255, 0.1)',
             borderBottom: '1px solid rgba(255, 255, 255, 0.1)',
-            fontSize: '12px',
-            lineHeight: 1.4,
+            fontSize: '11.5px',
+            lineHeight: 1.32,
             fontStyle: 'italic',
             color: '#f1f5f9',
           }}
@@ -525,8 +541,8 @@ export function ChronicleModal({
           </div>
 
           <div className="pe-stat-cell">
-            <span style={{ fontSize: '10px', textTransform: 'uppercase', color: 'rgba(203, 213, 225, 0.68)', fontWeight: 800 }}>
-              Streak & Rank
+            <span style={{ fontSize: '9.5px', textTransform: 'uppercase', color: 'rgba(203, 213, 225, 0.68)', fontWeight: 800 }}>
+              {isRaid ? 'Raid Plunder' : isArchiveDaily ? 'Archive Record' : 'Streak & Rank'}
             </span>
             <span
               style={{
@@ -538,9 +554,13 @@ export function ChronicleModal({
                 color: '#fde68a',
               }}
             >
-              <EmpireIcon name="flame" size={13} />
+              <EmpireIcon name={isRaid ? 'trophy' : isArchiveDaily ? 'crown' : 'flame'} size={13} />
               <span>
-                {streak}-Day · {rank !== null ? `#${rank}` : 'Unranked'}
+                {isRaid
+                  ? `${displayedCrowns}/3 Stars · ${summary.victory ? '+25 Trophies' : 'Repelled'}`
+                  : isArchiveDaily
+                    ? `${summary.crowns}/3 Crowns Saved`
+                    : `${streak}-Day · ${rank !== null ? `#${rank}` : 'Unranked'}`}
               </span>
             </span>
           </div>
@@ -552,8 +572,8 @@ export function ChronicleModal({
             data-testid="chronicle-rival-banner"
             className="pe-chronicle-tabular"
             style={{
-              padding: '8px 11px',
-              borderRadius: '12px',
+              padding: '6px 10px',
+              borderRadius: '11px',
               background:
                 rivalBanner.playerRank === 1
                   ? 'rgba(245, 166, 35, 0.16)'
@@ -564,14 +584,14 @@ export function ChronicleModal({
                   : '1px solid rgba(147, 197, 253, 0.35)',
               display: 'flex',
               flexDirection: 'column',
-              gap: '2px',
+              gap: '1.5px',
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 900, color: '#fef3c7' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11.5px', fontWeight: 900, color: '#fef3c7' }}>
               <EmpireIcon name="target" size={13} />
               <span>{stripEmoji(rivalBanner.headline)}</span>
             </div>
-            <div style={{ fontSize: '11px', color: 'rgba(226, 232, 240, 0.85)', fontWeight: 600 }}>
+            <div style={{ fontSize: '10.5px', color: 'rgba(226, 232, 240, 0.85)', fontWeight: 600 }}>
               {stripEmoji(rivalBanner.subline)}
             </div>
           </div>
@@ -580,16 +600,16 @@ export function ChronicleModal({
         <div
           data-testid="chronicle-momentum-chart"
           style={{
-            padding: '7px 10px 6px',
-            borderRadius: '12px',
+            padding: '5px 9px 4px',
+            borderRadius: '11px',
             background: 'rgba(255, 255, 255, 0.045)',
             border: '1px solid rgba(255, 255, 255, 0.12)',
             display: 'flex',
             flexDirection: 'column',
-            gap: '4px',
+            gap: '3px',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '10px', fontWeight: 800, textTransform: 'uppercase', color: 'rgba(203, 213, 225, 0.72)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '9.5px', fontWeight: 800, textTransform: 'uppercase', color: 'rgba(203, 213, 225, 0.72)' }}>
             <span>Battle Momentum</span>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', textTransform: 'none' }}>
               <span style={{ color: '#93c5fd' }}>Blue Empire</span>
@@ -599,7 +619,7 @@ export function ChronicleModal({
           <svg
             viewBox={`0 0 ${chartW} ${chartH}`}
             preserveAspectRatio="none"
-            style={{ width: '100%', height: '48px', display: 'block' }}
+            style={{ width: '100%', height: '36px', display: 'block' }}
             aria-label="Battle Momentum Power Timeline"
           >
             <polygon points={playerAreaPts} fill="rgba(59, 130, 246, 0.22)" />
@@ -612,18 +632,18 @@ export function ChronicleModal({
           <div
             className="pe-chronicle-tabular"
             style={{
-              padding: '8px 10px',
-              borderRadius: '12px',
+              padding: '6px 9px',
+              borderRadius: '11px',
               background: 'rgba(255, 255, 255, 0.045)',
               border: '1px solid rgba(255, 255, 255, 0.12)',
               display: 'flex',
               flexDirection: 'column',
-              gap: '6px',
+              gap: '5px',
             }}
           >
             {bounties.length > 0 && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '10px', fontWeight: 800, color: '#fde68a', textTransform: 'uppercase' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '9.5px', fontWeight: 800, color: '#fde68a', textTransform: 'uppercase' }}>
                   <span>Daily Royal Bounties</span>
                   <span>{completedBountyCount}/{bounties.length} Cleared</span>
                 </div>
@@ -632,19 +652,22 @@ export function ChronicleModal({
                     <div
                       key={b.id}
                       style={{
-                        padding: '4px 6px',
+                        padding: '3.5px 5px',
                         borderRadius: '8px',
                         background: b.completed ? 'rgba(16, 185, 129, 0.16)' : 'rgba(255, 255, 255, 0.04)',
                         border: b.completed ? '1px solid rgba(52, 211, 153, 0.5)' : '1px solid rgba(255, 255, 255, 0.1)',
-                        fontSize: '10px',
+                        fontSize: '9.5px',
                       }}
                     >
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '3px', fontWeight: 800, color: b.completed ? '#d1fae5' : '#cbd5e1' }}>
-                        <EmpireIcon name={b.icon} size={11} />
+                        <EmpireIcon name={b.icon} size={10} />
                         <span>{b.completed ? `+${b.bonusScore}` : `${b.current}/${b.target}`}</span>
                       </div>
-                      <div style={{ fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', marginTop: '2px' }}>
-                        {b.title}
+                      <div style={{ fontWeight: 800, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', marginTop: '1px' }}>
+                        {stripEmoji(b.title)}
+                      </div>
+                      <div style={{ fontSize: '8px', color: 'rgba(203, 213, 225, 0.78)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {stripEmoji(b.description)}
                       </div>
                     </div>
                   ))}
@@ -704,6 +727,29 @@ export function ChronicleModal({
             <EmpireIcon name="swords" size={12} />
             <span>{state.stats.enemyUnitsSlain} Slain</span>
           </span>
+
+          {plunderGained &&
+            plunderGained.wood + plunderGained.food + plunderGained.gold > 0 && (
+              <span
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  padding: '4px 10px',
+                  borderRadius: '999px',
+                  background: 'rgba(16, 185, 129, 0.2)',
+                  border: '1px solid rgba(52, 211, 153, 0.55)',
+                  fontSize: '11px',
+                  fontWeight: 800,
+                  color: '#d1fae5',
+                }}
+              >
+                <EmpireIcon name="camp" size={12} />
+                <span>
+                  My Base +{plunderGained.wood}W +{plunderGained.food}F +{plunderGained.gold}G
+                </span>
+              </span>
+            )}
 
           {diff !== 'standard' && (
             <span
@@ -827,7 +873,7 @@ export function ChronicleModal({
         </div>
 
         {/* 5. 1-TAP SHARE + COPY + NAVIGATION */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '7px', marginTop: '2px' }}>
+        <div className="pe-chronicle-actions">
           <button
             type="button"
             data-testid="chronicle-post-btn"
