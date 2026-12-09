@@ -308,6 +308,9 @@ export interface SkirmishSpec {
   campaignLevel?: number;
   campaignChapter?: number;
   isBossLevel?: boolean;
+  isTutorial?: boolean;
+  isDailySiege?: boolean;
+  isRevengeMatch?: boolean;
   battleLimitSec?: number;
   tacticalHint?: string;
   specialtyTitle?: string;

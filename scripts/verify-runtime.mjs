@@ -339,6 +339,8 @@ async function verifyGameFlow(browser, baseUrl, featureMap, opts) {
     await loc('campaign_level_grid').waitFor({ state: 'visible', timeout: 5000 });
     await loc('campaign_level_card').waitFor({ state: 'visible', timeout: 5000 });
     await loc('campaign_specialty_badge').waitFor({ state: 'visible', timeout: 5000 });
+    await loc('war_room_tutorial_btn').waitFor({ state: 'visible', timeout: 5000 });
+    await loc('war_room_daily_siege_btn').waitFor({ state: 'visible', timeout: 5000 });
     await loc('war_room_play_daily').waitFor({ state: 'visible', timeout: 5000 });
     await loc('home_settings_btn').waitFor({ state: 'visible', timeout: 5000 });
 
@@ -629,6 +631,77 @@ async function verifyGameFlow(browser, baseUrl, featureMap, opts) {
           path: path.join(screenshotsDir, 'desktop-dragon-siege.png'),
         });
       }
+
+      // 8. Verify 6-Step Interactive Hands-On Onboarding Battle + [I] Auto-Pausing Building Codex + Revenge Loop
+      await page.locator('[data-testid="hud-settings-btn"]').click();
+      await page.locator('[data-testid="settings-play-tutorial-btn"]').click();
+      const coach = page.locator('[data-testid="hud-tutorial-coach"]');
+      await coach.waitFor({ state: 'visible', timeout: 5000 });
+      assertCondition(
+        (await coach.innerText()).toUpperCase().includes('STEP 1 / 6'),
+        `${label}: Expected Step 1 / 6 in Interactive Onboarding Coach.`,
+      );
+      await page.locator('[data-testid="hud-train-militia"]').click();
+      assertCondition(
+        (await coach.innerText()).toUpperCase().includes('STEP 2 / 6'),
+        `${label}: Expected Step 2 / 6 after training Swordsman.`,
+      );
+      await page.locator('[data-testid="hud-tutorial-quick-camp-btn"]').click();
+      assertCondition(
+        (await coach.innerText()).toUpperCase().includes('STEP 3 / 6'),
+        `${label}: Expected Step 3 / 6 (Building Name & [I] Info) after placing Camp.`,
+      );
+      // Select Keep -> Verify full Building Name "Town Center" + Info [I] button -> Open & Auto-Pause Codex -> Resume!
+      await loc('hud_keep_btn').click();
+      assertCondition(
+        (await loc('hud_selection_inspector').innerText()).includes('Town Center'),
+        `${label}: Expected full building name "Town Center" in inspector when clicked.`,
+      );
+      await page.keyboard.press('KeyI');
+      const bModal = page.locator('[data-testid="building-info-modal"]');
+      await bModal.waitFor({ state: 'visible', timeout: 5000 });
+      assertCondition(
+        (await bModal.innerText()).includes('BATTLE PAUSED') &&
+          (await bModal.innerText()).includes('Town Center'),
+        `${label}: Expected auto-paused Building Codex modal on pressing [I].`,
+      );
+      await page.locator('[data-testid="building-info-resume-btn"]').click();
+      assertCondition(
+        (await coach.innerText()).toUpperCase().includes('STEP 4 / 6'),
+        `${label}: Expected Step 4 / 6 after inspecting Building Codex.`,
+      );
+      await loc('hud_speed_toggle').click();
+      assertCondition(
+        (await coach.innerText()).toUpperCase().includes('STEP 5 / 6'),
+        `${label}: Expected Step 5 / 6 after toggling Battle Speed.`,
+      );
+      await page.locator('[data-testid="hud-attack-arrow_volley"]').click();
+      assertCondition(
+        (await coach.innerText()).toUpperCase().includes('STEP 6 / 6'),
+        `${label}: Expected Step 6 / 6 after firing Arrow Rain.`,
+      );
+      await loc('squad_siege_keep').click();
+      assertCondition(
+        (await coach.innerText()).toUpperCase().includes('ALL CONTROLS MASTERED'),
+        `${label}: Expected final completion prompt after tapping Siege Keep!.`,
+      );
+      if (screenshotsDir) {
+        await page.screenshot({
+          path: path.join(screenshotsDir, 'desktop-onboarding-tutorial.png'),
+        });
+      }
+
+      // 9. Verify Rival Ego-Sting Defeat -> TAKE REVENGE NOW! (+60G Fury) -> Grudge Settled!
+      await page.locator('[data-testid="hud-settings-btn"]').click();
+      await page.locator('[data-testid="settings-exit-levels-btn"]').click();
+      await loc('war_room_play_daily').click();
+      await loc('hud_level_pill').waitFor({ state: 'visible', timeout: 5000 });
+      await page.keyboard.press('Control+Shift+KeyD');
+      await page.locator('[data-testid="chronicle-grudge-active-pill"]').waitFor({ state: 'visible', timeout: 5000 });
+      await page.locator('[data-testid="chronicle-retry-btn"]').click();
+      await loc('hud_level_pill').waitFor({ state: 'visible', timeout: 5000 });
+      await page.keyboard.press('Control+Shift+KeyV');
+      await page.locator('[data-testid="chronicle-revenge-settled-pill"]').waitFor({ state: 'visible', timeout: 5000 });
     }
 
     assertCondition(

@@ -1574,9 +1574,13 @@ describe('50-Level Offline CPU Siege Campaign & Fast River-Crossing Tempo', asyn
     createEmptyCampaignProgress,
     getAllCampaignLevels,
     getCampaignLevelSpec,
+    getRivalEgoTaunt,
+    getTodayDailySiegeSpec,
+    getTutorialSpec,
     getUnlockedRoyalAttacks,
     isUnitUnlockedForSpec,
     recordCampaignResult,
+    recordDailySiegeResult,
     sanitizeCampaignProgress,
   } = await import('../src/engine/campaign.ts');
 
@@ -1817,5 +1821,45 @@ describe('50-Level Offline CPU Siege Campaign & Fast River-Crossing Tempo', asyn
     assert.equal(cmdTriggerRoyalAttack(st, 'war_cry'), false, 'War-Horn must enforce cooldown');
     assert.equal(cmdTriggerRoyalAttack(st, 'dragon_strike'), true);
     assert.ok((st.blastEffects?.length ?? 0) >= 1, 'Expected blast shockwave effect on Dragon Strike');
+  });
+
+  test('45s Interactive Onboarding Tutorial & Today Daily Siege work deterministically and track Daily Streaks', () => {
+    const tutSpec = getTutorialSpec();
+    assert.equal(tutSpec.isTutorial, true);
+    const tutState = createInitialState(tutSpec);
+    const enemyTc = tutState.buildings.find((b) => b.team === 'enemy' && b.kind === 'town_center')!;
+    assert.equal(enemyTc.maxHp, 220, 'Tutorial Training Keep should have gentle 220 HP');
+    assert.ok(
+      tutState.units.some((u) => u.team === 'player' && u.kind === 'dragon'),
+      'Tutorial should spawn a friendly Fire Dragon vanguard',
+    );
+    assert.equal(cmdTrainUnit(tutState, 'player', 'militia'), true);
+    assert.equal(cmdTriggerRoyalAttack(tutState, 'arrow_volley'), true);
+
+    // Daily Siege streak increments on consecutive UTC days
+    const dailySpec = getTodayDailySiegeSpec('2026-12-08');
+    assert.equal(dailySpec.isDailySiege, true);
+    let prog = createEmptyCampaignProgress();
+    prog = recordDailySiegeResult(prog, '2026-12-08', true, 3).nextProgress;
+    assert.equal(prog.dailyStreak, 1);
+    prog = recordDailySiegeResult(prog, '2026-12-09', true, 2).nextProgress;
+    assert.equal(prog.dailyStreak, 2);
+    assert.deepEqual(sanitizeCampaignProgress(JSON.parse(JSON.stringify(prog))), prog);
+
+    // Rival Ego-Sting Grudge & Sweet Revenge Loop
+    const lossRes = recordCampaignResult(prog, 2, false, 0, 88, 320);
+    assert.equal(lossRes.nextProgress.levels[2]?.grudgeActive, true);
+    const lv2Spec = getCampaignLevelSpec(2);
+    const gloat = getRivalEgoTaunt(lv2Spec, false, 0, 88, false);
+    assert.ok(gloat.includes(lv2Spec.aiLeaderName));
+
+    const revengeState = createInitialState({ ...lv2Spec, isRevengeMatch: true });
+    assert.ok((revengeState.warCrySec ?? 0) >= 6.0, 'Revenge match starts with War-Horn Haste');
+    assert.ok(revengeState.resources.player.gold >= 225, 'Revenge match grants +60 Fury Gold');
+
+    const settleRes = recordCampaignResult(lossRes.nextProgress, 2, true, 3, 55, 3800);
+    assert.equal(settleRes.settledGrudge, true);
+    assert.equal(settleRes.nextProgress.levels[2]?.grudgeActive, undefined);
+    assert.equal(settleRes.nextProgress.levels[2]?.bestScore, 4300, 'Expected +500 Revenge Bonus');
   });
 });

@@ -49,6 +49,7 @@ export interface IsoCanvasProps {
   onSetRallyPoint?: (buildingId: number, tileX: number, tileY: number) => void;
   onCancelPlacement: () => void;
   onDemolishAt?: (tileX: number, tileY: number) => void;
+  onOpenBuildingInfo?: (buildingId: number) => void;
   showMinimap?: boolean;
   interactive?: boolean;
 }
@@ -1411,7 +1412,10 @@ function drawBuilding(
   if (selected && ghostAlpha === 1) {
     const pulse = 0.7 + 0.3 * Math.sin(animSec * 5);
     traceDiamond(ctx, top.wx, top.wy, b.size, 2.2);
-    ctx.strokeStyle = `rgba(74, 222, 128, ${pulse.toFixed(2)})`;
+    ctx.strokeStyle =
+      b.team === 'enemy'
+        ? `rgba(248, 113, 113, ${pulse.toFixed(2)})`
+        : `rgba(74, 222, 128, ${pulse.toFixed(2)})`;
     ctx.lineWidth = 2.4;
     ctx.stroke();
 
@@ -4970,6 +4974,109 @@ function drawFloatingCallouts(
   ctx.restore();
 }
 
+interface InfoBadgeHitBox {
+  buildingId: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+function drawSelectedBuildingNameplate(
+  ctx: CanvasRenderingContext2D,
+  state: GameState,
+  selectedBuildingId: number | null,
+  cam: CameraState,
+  viewportW: number,
+  viewportH: number,
+  animSec: number,
+): InfoBadgeHitBox | null {
+  if (selectedBuildingId === null) return null;
+  const b = state.buildings.find((bld) => bld.id === selectedBuildingId && bld.hp > 0);
+  if (!b) return null;
+
+  const center = tileToScreen(
+    b.tileX + b.size * 0.5,
+    b.tileY + b.size * 0.5,
+    cam,
+    viewportW,
+    viewportH,
+  );
+  const roofOffset =
+    b.kind === 'town_center'
+      ? 66
+      : b.kind === 'watchtower'
+        ? 58
+        : b.kind === 'monastery'
+          ? 50
+          : b.kind === 'farm'
+            ? 24
+            : 39;
+  const badgeCy = Math.max(58, center.sy - roofOffset * cam.zoom - 14);
+  const badgeCx = Math.max(96, Math.min(viewportW - 96, center.sx));
+
+  const bSpec = BUILDINGS[b.kind];
+  const label =
+    b.team === 'enemy'
+      ? `${state.spec.aiLeaderName}'s ${bSpec.name}`
+      : bSpec.name;
+
+  ctx.save();
+  ctx.font = '800 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  const textW = ctx.measureText(label).width;
+  const iconR = 9.5;
+  const padL = 10;
+  const padR = 7;
+  const gap = 8;
+  const pillW = padL + textW + gap + iconR * 2 + padR;
+  const pillH = 26;
+  const pillX = badgeCx - pillW * 0.5;
+  const pillY = badgeCy - pillH * 0.5;
+
+  // Pointer stem triangle pointing down to building roof
+  ctx.fillStyle = 'rgba(11, 16, 26, 0.94)';
+  ctx.strokeStyle = b.team === 'enemy' ? '#fca5a5' : '#fde047';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.roundRect(pillX, pillY, pillW, pillH, 999);
+  ctx.fill();
+  ctx.stroke();
+
+  // Building full name text
+  ctx.fillStyle = b.team === 'enemy' ? '#fecaca' : '#fef3c7';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, pillX + padL, badgeCy + 0.5);
+
+  // Pulsing golden circular "i" Info button inside nameplate!
+  const pulse = 0.65 + 0.35 * Math.sin(animSec * 6.2);
+  const iconCx = pillX + padL + textW + gap + iconR;
+  const iconCy = badgeCy;
+
+  ctx.fillStyle = `rgba(245, 158, 11, ${(0.3 + pulse * 0.25).toFixed(2)})`;
+  ctx.strokeStyle = '#fef08a';
+  ctx.lineWidth = 1.35;
+  ctx.beginPath();
+  ctx.arc(iconCx, iconCy, iconR, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#fffbeb';
+  ctx.font = 'italic 900 12.5px Georgia, "Times New Roman", serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('i', iconCx, iconCy + 0.5);
+  ctx.restore();
+
+  return {
+    buildingId: b.id,
+    x: iconCx - 17,
+    y: iconCy - 17,
+    w: 34,
+    h: 34,
+  };
+}
+
 function renderDiamondMinimap(
   miniCanvas: HTMLCanvasElement,
   state: GameState,
@@ -5207,6 +5314,7 @@ export function IsoCanvas({
   onSetRallyPoint,
   onCancelPlacement,
   onDemolishAt,
+  onOpenBuildingInfo,
   showMinimap = true,
   interactive = true,
 }: IsoCanvasProps) {
@@ -5246,6 +5354,7 @@ export function IsoCanvas({
     onSetRallyPoint,
     onCancelPlacement,
     onDemolishAt,
+    onOpenBuildingInfo,
   });
   callbacksRef.current = {
     onSelectUnits,
@@ -5255,6 +5364,7 @@ export function IsoCanvas({
     onSetRallyPoint,
     onCancelPlacement,
     onDemolishAt,
+    onOpenBuildingInfo,
   };
 
   const hoverTileRef = useRef<{ tileX: number; tileY: number } | null>(null);
@@ -5278,6 +5388,7 @@ export function IsoCanvas({
   const traumaRef = useRef<number>(0);
   const shakeClockRef = useRef<number>(0);
   const lastBlastIdRef = useRef<number>(0);
+  const infoBadgeHitRef = useRef<InfoBadgeHitBox | null>(null);
 
   const [isCompactViewport, setIsCompactViewport] = useState<boolean>(false);
 
@@ -5882,6 +5993,20 @@ export function IsoCanvas({
 
       if (g.button !== 0) return;
 
+      // 0. Clicked/tapped the floating "(i)" Info button above a selected building -> Pause & open Building Codex!
+      const hitInfo = infoBadgeHitRef.current;
+      if (
+        g.button === 0 &&
+        hitInfo &&
+        sx >= hitInfo.x &&
+        sx <= hitInfo.x + hitInfo.w &&
+        sy >= hitInfo.y &&
+        sy <= hitInfo.y + hitInfo.h
+      ) {
+        callbacksRef.current.onOpenBuildingInfo?.(hitInfo.buildingId);
+        return;
+      }
+
       // Building Rally Mode (Left-click / Mobile Tap)
       if (
         rallyModeRef.current &&
@@ -5983,6 +6108,9 @@ export function IsoCanvas({
         if (hitBuilding.team === 'enemy') {
           if (selectedUnitIdsRef.current.length > 0) {
             issueSmartOrderAt(hitBuilding.tileX, hitBuilding.tileY, 'attack');
+          } else {
+            callbacksRef.current.onSelectUnits([]);
+            callbacksRef.current.onSelectBuilding(hitBuilding.id);
           }
           return;
         }
@@ -6509,6 +6637,17 @@ export function IsoCanvas({
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       drawAmbientSwallows(ctx, cam, w, h, animSec);
       drawFloatingCallouts(ctx, state, cam, w, h);
+      infoBadgeHitRef.current = interactiveRef.current
+        ? drawSelectedBuildingNameplate(
+            ctx,
+            state,
+            selBldId,
+            cam,
+            w,
+            h,
+            animSec,
+          )
+        : null;
 
       const box = selectionBoxRef.current;
       if (box) {

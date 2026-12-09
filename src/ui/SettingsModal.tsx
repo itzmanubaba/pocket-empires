@@ -25,6 +25,7 @@ export interface SettingsModalProps {
   onExitToLevels?: () => void;
   campaignProgress?: CampaignProgress;
   onResetCampaign?: () => void;
+  onPlayTutorial?: () => void;
 }
 
 function GearGlyph({ size = 18 }: { size?: number }) {
@@ -186,6 +187,7 @@ export function SettingsModal({
   onExitToLevels,
   campaignProgress,
   onResetCampaign,
+  onPlayTutorial,
 }: SettingsModalProps) {
   const [confirmReset, setConfirmReset] = useState(false);
 
@@ -252,10 +254,15 @@ export function SettingsModal({
         <div className="pe-settings-body">
           <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
             <div className="pe-glass-row">
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', fontWeight: 700 }}>
-                <EmpireIcon name={muted ? 'mute' : 'speaker'} size={15} />
-                <span>Sound Effects & Horns</span>
-              </span>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '7px', fontSize: '12.5px', fontWeight: 700 }}>
+                  <EmpireIcon name={muted ? 'mute' : 'speaker'} size={15} />
+                  <span>Sound Effects & Horns</span>
+                </span>
+                <span style={{ fontSize: '10px', color: 'rgba(203, 213, 225, 0.76)', lineHeight: 1.25 }}>
+                  Audio alerts for enemy raids, war-horns, dragon roars & idle villagers.
+                </span>
+              </div>
               <button
                 type="button"
                 data-testid="settings-toggle-sound"
@@ -269,10 +276,15 @@ export function SettingsModal({
 
             {onToggleAmbience && (
               <div className="pe-glass-row">
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', fontWeight: 700 }}>
-                  <EmpireIcon name="scroll" size={15} />
-                  <span>Medieval Lute Ambience</span>
-                </span>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '7px', fontSize: '12.5px', fontWeight: 700 }}>
+                    <EmpireIcon name="scroll" size={15} />
+                    <span>Medieval Lute Ambience</span>
+                  </span>
+                  <span style={{ fontSize: '10px', color: 'rgba(203, 213, 225, 0.76)', lineHeight: 1.25 }}>
+                    Gentle procedural tavern melody; turn off for quiet focus or podcasts.
+                  </span>
+                </div>
                 <button
                   type="button"
                   data-testid="settings-toggle-ambience"
@@ -286,10 +298,15 @@ export function SettingsModal({
             )}
 
             <div className="pe-glass-row">
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', fontWeight: 700 }}>
-                <EmpireIcon name="bolt" size={15} />
-                <span>Battle Speed</span>
-              </span>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '7px', fontSize: '12.5px', fontWeight: 700 }}>
+                  <EmpireIcon name="bolt" size={15} />
+                  <span>Battle Speed</span>
+                </span>
+                <span style={{ fontSize: '10px', color: 'rgba(203, 213, 225, 0.76)', lineHeight: 1.25 }}>
+                  Use 1.5×/2× for fast gathering & buildup; drop to 1× for river micro.
+                </span>
+              </div>
               <button
                 type="button"
                 data-testid="settings-toggle-speed"
@@ -302,10 +319,15 @@ export function SettingsModal({
             </div>
 
             <div className="pe-glass-row">
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', fontWeight: 700 }}>
-                <EmpireIcon name="map" size={15} />
-                <span>Diamond Minimap</span>
-              </span>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '7px', fontSize: '12.5px', fontWeight: 700 }}>
+                  <EmpireIcon name="map" size={15} />
+                  <span>Diamond Minimap Radar</span>
+                </span>
+                <span style={{ fontSize: '10px', color: 'rgba(203, 213, 225, 0.76)', lineHeight: 1.25 }}>
+                  Spots cross-river enemy waves early; hide on small phones for wider view.
+                </span>
+              </div>
               <button
                 type="button"
                 data-testid="settings-toggle-minimap"
@@ -317,6 +339,26 @@ export function SettingsModal({
               </button>
             </div>
           </div>
+
+          {onPlayTutorial && (
+            <button
+              type="button"
+              data-testid="settings-play-tutorial-btn"
+              className="pe-action-btn"
+              style={{
+                background: 'linear-gradient(90deg, rgba(245, 158, 11, 0.24) 0%, rgba(217, 119, 6, 0.18) 100%)',
+                borderColor: 'rgba(253, 224, 71, 0.55)',
+                color: '#fef3c7',
+              }}
+              onClick={() => {
+                onClose();
+                onPlayTutorial();
+              }}
+            >
+              <EmpireIcon name="star" size={13} />
+              <span>Play 45s Interactive Onboarding Game</span>
+            </button>
+          )}
 
           {inMatch && onTaunt && (
             <div

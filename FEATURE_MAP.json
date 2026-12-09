@@ -55,6 +55,20 @@
     "selectorRoleOrText": "[data-testid=\"war-room-play-daily\"]",
     "description": "Primary gold BATTLE — LEVEL N button launching the selected CPU Rival siege."
   },
+  "war_room_tutorial_btn": {
+    "route": "/game.html#war_room",
+    "component": "WarRoomScreen",
+    "file": "src/ui/WarRoomScreen.tsx",
+    "selectorRoleOrText": "[data-testid=\"war-room-tutorial-btn\"]",
+    "description": "1-tap Interactive 45s Onboarding Game button teaching troops, buildings, Royal Attacks, Dragons & Settings."
+  },
+  "war_room_daily_siege_btn": {
+    "route": "/game.html#war_room",
+    "component": "WarRoomScreen",
+    "file": "src/ui/WarRoomScreen.tsx",
+    "selectorRoleOrText": "[data-testid=\"war-room-daily-siege-btn\"]",
+    "description": "1-tap Today's Daily Siege challenge button with daily streak tracking."
+  },
   "home_settings_btn": {
     "route": "/game.html#war_room",
     "component": "WarRoomScreen",
@@ -179,7 +193,21 @@
     "component": "EmpireHud",
     "file": "src/ui/EmpireHud.tsx",
     "selectorRoleOrText": "[data-testid=\"hud-selection-inspector\"]",
-    "description": "Contextual unit & building inspector showing HP, training queue refund chips, Rally Point, Demolish, and Town Bell controls."
+    "description": "Contextual unit & building inspector showing full Building Name, HP, Info [I], Rally Point, Demolish, and Town Bell controls."
+  },
+  "hud_building_info_btn": {
+    "route": "/game.html#game",
+    "component": "EmpireHud",
+    "file": "src/ui/EmpireHud.tsx",
+    "selectorRoleOrText": "[data-testid=\"hud-building-info-btn\"]",
+    "description": "Interactive Info [I] chip opening the auto-pausing Building Codex modal for any selected player or enemy building."
+  },
+  "building_info_modal": {
+    "route": "/game.html#game",
+    "component": "BuildingInfoModal",
+    "file": "src/ui/BuildingInfoModal.tsx",
+    "selectorRoleOrText": "[data-testid=\"building-info-modal\"]",
+    "description": "Auto-pausing Building Codex modal ([I]) displaying full building name, purpose, stats, unlocked troops/dragons, and tactical tips."
   },
   "squad_idle_villager": {
     "route": "/game.html#game",

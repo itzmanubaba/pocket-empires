@@ -15,6 +15,11 @@ export interface WarRoomScreenProps {
   selectedLevel: number;
   onSelectLevel: (level: number) => void;
   onStartLevel: (level: number) => void;
+  onStartTutorial?: () => void;
+  onStartDailySiege?: () => void;
+  todayDateLabel?: string;
+  dailyPuzzleNumber?: number;
+  dailyClearedToday?: boolean;
   onOpenSettings?: () => void;
 }
 
@@ -258,30 +263,81 @@ const CAMPAIGN_HOME_CSS = `
 .pe-battle-cta:hover {
   filter: brightness(1.07);
 }
+@keyframes pe-tutorial-cta-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 1px rgba(253, 224, 71, 0.45), 0 4px 14px rgba(245, 158, 11, 0.28);
+  }
+  50% {
+    box-shadow: 0 0 0 2px #fde047, 0 0 18px rgba(250, 204, 21, 0.52);
+  }
+}
+.pe-quick-modes-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.pe-quick-mode-btn {
+  cursor: pointer;
+  padding: 6px 8px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(12, 18, 28, 0.72);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: #f8fafc;
+  font-size: 11px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: transform 0.08s ease, border-color 0.12s ease, background 0.12s ease;
+}
+.pe-quick-mode-btn:hover {
+  border-color: rgba(253, 224, 71, 0.65);
+  background: rgba(24, 34, 48, 0.82);
+}
+.pe-quick-mode-btn:active {
+  transform: scale(0.97);
+}
+.pe-quick-mode-highlight {
+  background: linear-gradient(135deg, rgba(234, 88, 12, 0.42) 0%, rgba(180, 83, 9, 0.38) 100%);
+  border-color: #fde047;
+  color: #fffbeb;
+  animation: pe-tutorial-cta-pulse 1.5s infinite ease-in-out;
+}
 .pe-battle-cta:active {
   transform: translateY(2px);
 }
-@media (max-height: 680px) {
+@media (max-height: 700px) {
   .pe-home-overlay {
-    padding: 8px 10px;
+    padding: 6px 9px;
   }
   .pe-home-stack {
-    gap: 6px;
+    gap: 5px;
   }
   .pe-campaign-panel {
-    padding: 8px 10px;
-    gap: 6px;
+    padding: 7px 9px;
+    gap: 5px;
+  }
+  .pe-quick-mode-btn {
+    padding: 5px 7px;
+    font-size: 10.5px;
   }
   .pe-level-tile {
-    padding: 5px 2px 4px;
+    padding: 4px 2px 3.5px;
   }
   .pe-brief-card {
-    padding: 7px 10px;
-    gap: 4px;
+    padding: 6px 9px;
+    gap: 3.5px;
   }
   .pe-battle-cta {
-    padding: 11px 14px;
-    font-size: 13.5px;
+    padding: 10px 14px;
+    font-size: 13px;
   }
 }
 `;
@@ -291,6 +347,11 @@ export function WarRoomScreen({
   selectedLevel,
   onSelectLevel,
   onStartLevel,
+  onStartTutorial,
+  onStartDailySiege,
+  todayDateLabel,
+  dailyPuzzleNumber = 1,
+  dailyClearedToday = false,
   onOpenSettings,
 }: WarRoomScreenProps) {
   const targetChapter = getChapterForLevel(selectedLevel).id;
@@ -337,15 +398,15 @@ export function WarRoomScreen({
       )}
 
       <div className="pe-home-stack">
-        {/* Title & Campaign Crown Bar */}
-        <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px' }}>
+        {/* Streamlined Start Header: Game Name, Description, Date, Attribution & Stats */}
+        <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '3px' }}>
           <h1
             className="pe-home-serif"
             style={{
               margin: 0,
-              fontSize: 'clamp(22px, 5.6vw, 29px)',
+              fontSize: 'clamp(20px, 5.2vw, 27px)',
               fontWeight: 900,
-              lineHeight: 1.05,
+              lineHeight: 1.04,
               color: '#fef3c7',
               textShadow: '0 3px 14px rgba(0, 0, 0, 0.72)',
             }}
@@ -354,36 +415,102 @@ export function WarRoomScreen({
           </h1>
 
           <div
+            data-testid="campaign-header-meta"
+            style={{
+              fontSize: '10.5px',
+              fontWeight: 700,
+              color: 'rgba(226, 232, 240, 0.88)',
+              textShadow: '0 1px 6px rgba(0, 0, 0, 0.8)',
+            }}
+          >
+            2-Min Castle & Dragon Siege
+            {todayDateLabel ? ` · ${todayDateLabel}` : ''} · by u/Equivalent-Bar-6822
+          </div>
+
+          <div
             data-testid="campaign-progress-pill"
             className="pe-home-tabular"
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              gap: '8px',
-              padding: '3.5px 12px',
+              gap: '7px',
+              padding: '3px 11px',
               borderRadius: '999px',
-              background: 'rgba(12, 18, 28, 0.72)',
+              background: 'rgba(12, 18, 28, 0.76)',
               border: '1px solid rgba(253, 224, 71, 0.42)',
-              fontSize: '11.5px',
+              fontSize: '11px',
               fontWeight: 800,
               color: '#fef3c7',
             }}
           >
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-              <EmpireIcon name="swords" size={12} />
+              <EmpireIcon name="swords" size={11} />
               <span>
                 Cleared {clearedCount}/{TOTAL_CAMPAIGN_LEVELS}
               </span>
             </span>
             <span style={{ opacity: 0.4 }}>·</span>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#fde047' }}>
-              <EmpireIcon name="crown" size={12} />
+              <EmpireIcon name="crown" size={11} />
               <span>
                 {progress.totalCrowns}/{MAX_CAMPAIGN_CROWNS}
               </span>
             </span>
+            {(progress.dailyStreak ?? 0) > 0 && (
+              <>
+                <span style={{ opacity: 0.4 }}>·</span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', color: '#fdba74' }}>
+                  <EmpireIcon name="flame" size={11} />
+                  <span>Streak {progress.dailyStreak}</span>
+                </span>
+              </>
+            )}
           </div>
         </div>
+
+        {/* 1-Tap Hands-On Onboarding Battle + Today's Calibrated Daily Siege */}
+        {(onStartTutorial || onStartDailySiege) && (
+          <div className="pe-quick-modes-row">
+            {onStartTutorial && (
+              <button
+                type="button"
+                data-testid="war-room-tutorial-btn"
+                className={`pe-quick-mode-btn ${
+                  !progress.tutorialCompleted ? 'pe-quick-mode-highlight' : ''
+                }`}
+                title="45-second hands-on interactive battle teaching troops, buildings, Royal Attacks, Dragons & Settings"
+                onClick={onStartTutorial}
+              >
+                <EmpireIcon name={progress.tutorialCompleted ? 'check' : 'star'} size={12} />
+                <span>
+                  {progress.tutorialCompleted ? '45s Tutorial (Replay)' : 'New? 45s Training Game'}
+                </span>
+              </button>
+            )}
+
+            {onStartDailySiege && (
+              <button
+                type="button"
+                data-testid="war-room-daily-siege-btn"
+                className="pe-quick-mode-btn"
+                style={{
+                  borderColor: dailyClearedToday
+                    ? 'rgba(74, 222, 128, 0.55)'
+                    : 'rgba(251, 146, 60, 0.55)',
+                  color: dailyClearedToday ? '#bbf7d0' : '#fed7aa',
+                }}
+                title="Play today’s shared Daily Siege challenge & build your Daily Streak!"
+                onClick={onStartDailySiege}
+              >
+                <EmpireIcon name={dailyClearedToday ? 'check' : 'flame'} size={12} />
+                <span>
+                  Daily Siege #{dailyPuzzleNumber}
+                  {dailyClearedToday ? ' (Won)' : ''}
+                </span>
+              </button>
+            )}
+          </div>
+        )}
 
         {/* 50-Level Campaign Card */}
         <div className="pe-campaign-panel">
@@ -435,6 +562,7 @@ export function WarRoomScreen({
               const isSelected = lv === selectedLevel;
               const isBoss = lv % 5 === 0;
               const crowns = progress.levels[lv]?.crowns ?? 0;
+              const hasGrudge = Boolean(progress.levels[lv]?.grudgeActive);
 
               return (
                 <button
@@ -443,11 +571,11 @@ export function WarRoomScreen({
                   data-testid={`level-btn-${lv}`}
                   disabled={!unlocked}
                   aria-pressed={isSelected}
-                  aria-label={`Level ${lv}${isBoss ? ' Boss' : ''}${
+                  aria-label={`Level ${lv}${isBoss ? ' Boss' : ''}${hasGrudge ? ' Grudge Active' : ''}${
                     unlocked ? `, ${crowns} of 3 crowns` : ', Locked'
                   }`}
                   className={`pe-level-tile ${isSelected ? 'pe-level-tile-selected' : ''} ${
-                    isBoss ? 'pe-level-tile-boss' : ''
+                    isBoss || hasGrudge ? 'pe-level-tile-boss' : ''
                   } ${!unlocked ? 'pe-level-tile-locked' : ''}`}
                   onClick={() => {
                     if (unlocked) onSelectLevel(lv);
@@ -458,10 +586,17 @@ export function WarRoomScreen({
                       fontSize: '13px',
                       fontWeight: 900,
                       lineHeight: 1,
-                      color: isSelected ? '#fffbeb' : isBoss ? '#fecaca' : '#f8fafc',
+                      color: isSelected
+                        ? '#fffbeb'
+                        : hasGrudge
+                          ? '#fca5a5'
+                          : isBoss
+                            ? '#fecaca'
+                            : '#f8fafc',
                     }}
                   >
                     {lv}
+                    {hasGrudge ? '!' : ''}
                   </span>
 
                   {unlocked ? (
@@ -644,40 +779,71 @@ export function WarRoomScreen({
               {spec.specialtySummary ?? spec.tacticalHint}
             </div>
 
-            {levelRecord && levelRecord.bestTimeSec !== null && (
+            {levelRecord?.grudgeActive ? (
               <div
-                className="pe-home-tabular"
+                data-testid="campaign-grudge-banner"
                 style={{
                   display: 'flex',
                   alignItems: 'center',
-                  justifyContent: 'space-between',
+                  gap: '5px',
                   fontSize: '10px',
-                  fontWeight: 700,
-                  color: '#86efac',
+                  fontWeight: 800,
+                  color: '#fecaca',
                   paddingTop: '2px',
-                  borderTop: '1px solid rgba(255, 255, 255, 0.08)',
+                  borderTop: '1px solid rgba(248, 113, 113, 0.25)',
                 }}
               >
+                <EmpireIcon name="flame" size={11} />
                 <span>
-                  Best Clear: {formatMmSs(levelRecord.bestTimeSec)} ({levelRecord.crowns}/3 Crowns)
+                  GRUDGE ACTIVE: {spec.aiLeaderName} mocked your last siege — +60 Fury Gold & Haste ready!
                 </span>
-                <span>Best Score: {levelRecord.bestScore.toLocaleString()} pts</span>
               </div>
+            ) : (
+              levelRecord &&
+              levelRecord.bestTimeSec !== null && (
+                <div
+                  className="pe-home-tabular"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    fontSize: '10px',
+                    fontWeight: 700,
+                    color: '#86efac',
+                    paddingTop: '2px',
+                    borderTop: '1px solid rgba(255, 255, 255, 0.08)',
+                  }}
+                >
+                  <span>
+                    Best Clear: {formatMmSs(levelRecord.bestTimeSec)} ({levelRecord.crowns}/3 Crowns)
+                  </span>
+                  <span>Best Score: {levelRecord.bestScore.toLocaleString()} pts</span>
+                </div>
+              )
             )}
           </div>
         </div>
 
-        {/* Primary Battle Button */}
+        {/* Primary Battle / Revenge Button */}
         <button
           type="button"
           data-testid="war-room-play-daily"
           className="pe-battle-cta pe-home-tabular"
+          style={
+            levelRecord?.grudgeActive
+              ? {
+                  background: 'linear-gradient(180deg, #ef4444 0%, #dc2626 54%, #991b1b 100%)',
+                  boxShadow: '0 10px 26px rgba(239, 68, 68, 0.42), 0 4px 0 #450a0a',
+                }
+              : undefined
+          }
           onClick={() => onStartLevel(selectedLevel)}
         >
-          <EmpireIcon name="swords" size={17} />
+          <EmpireIcon name={levelRecord?.grudgeActive ? 'flame' : 'swords'} size={17} />
           <span>
-            BATTLE — LEVEL {selectedLevel}
-            {spec.isBossLevel ? ' (BOSS)' : ''}
+            {levelRecord?.grudgeActive
+              ? `TAKE REVENGE — LEVEL ${selectedLevel} (+60G FURY)`
+              : `BATTLE — LEVEL ${selectedLevel}${spec.isBossLevel ? ' (BOSS)' : ''}`}
           </span>
         </button>
       </div>

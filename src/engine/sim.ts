@@ -687,7 +687,10 @@ export function createInitialState(spec: SkirmishSpec): GameState {
   const tiles = buildMapTiles(spec);
   const fog = new Array<FogState>(MAP_SIZE * MAP_SIZE).fill(0);
   const campaignLv = spec.campaignLevel;
-  const goldStart = (campaignLv ? 165 : 65) + (spec.startingGoldBonus ?? 0);
+  const isFastSiege = Boolean(campaignLv || spec.isTutorial || spec.isDailySiege);
+  const goldStart =
+    (campaignLv ? 165 : spec.isTutorial ? 320 : spec.isDailySiege ? 190 : 65) +
+    (spec.startingGoldBonus ?? 0);
   const isImperial = spec.difficulty === 'imperial';
   const initialWaveSec = campaignLv
     ? Math.max(11, Math.round(25 - campaignLv * 0.28))
@@ -710,9 +713,11 @@ export function createInitialState(spec: SkirmishSpec): GameState {
     outcome: 'playing',
     nextId: 1,
     resources: {
-      player: campaignLv
-        ? { wood: 240, food: 240, gold: goldStart }
-        : { wood: 125, food: 115, gold: goldStart },
+      player: spec.isTutorial
+        ? { wood: 420, food: 420, gold: goldStart }
+        : isFastSiege
+          ? { wood: 240, food: 240, gold: goldStart }
+          : { wood: 125, food: 115, gold: goldStart },
       enemy: campaignLv
         ? {
             wood: 135 + campaignLv * 2,
@@ -753,13 +758,19 @@ export function createInitialState(spec: SkirmishSpec): GameState {
   const playerTc = spawnBuilding(state, 'player', 'town_center', PLAYER_TC_POS.x, PLAYER_TC_POS.y, true);
   const enemyTc = spawnBuilding(state, 'enemy', 'town_center', ENEMY_TC_POS.x, ENEMY_TC_POS.y, true);
 
-  if (campaignLv) {
-    // Scale Rival Keep HP smoothly from 640 HP (Level 1) up to 1000 HP (Level 14+) and 1160 HP on Imperial Bosses
-    if (campaignLv < 14) {
+  if (isFastSiege) {
+    // Scale Rival Keep HP smoothly: 220 HP in 45s Tutorial, 640..1000 HP across Campaign, 820 HP in Daily Siege
+    if (spec.isTutorial) {
+      enemyTc.maxHp = 220;
+      enemyTc.hp = 220;
+    } else if (spec.isDailySiege) {
+      enemyTc.maxHp = 820;
+      enemyTc.hp = 820;
+    } else if (campaignLv && campaignLv < 14) {
       const scaledHp = Math.round(640 + (campaignLv - 1) * 28);
       enemyTc.maxHp = scaledHp;
       enemyTc.hp = scaledHp;
-    } else if (campaignLv >= 45 && spec.isBossLevel) {
+    } else if (campaignLv && campaignLv >= 45 && spec.isBossLevel) {
       enemyTc.maxHp = 1160;
       enemyTc.hp = 1160;
     }
@@ -808,54 +819,62 @@ export function createInitialState(spec: SkirmishSpec): GameState {
       [8, 10],
     ]);
 
-    // CPU Rival Citadel across the river: Homestead + Persona Military Camp + Escalating Guard Towers & Boss Walls
-    placeSafeCampaignBuilding('enemy', 'homestead', [
-      [4, 2],
-      [7, 2],
-      [4, 1],
-    ]);
-    const enemyPrimaryBld: BuildingKind =
-      spec.aiPersona === 'longbow_earl'
-        ? 'archery_range'
-        : spec.aiPersona === 'knight_baron'
-          ? 'stable'
-          : 'barracks';
-    placeSafeCampaignBuilding('enemy', enemyPrimaryBld, [
-      [7, 3],
-      [7, 2],
-      [3, 3],
-    ]);
-    if (spec.aiPersona === 'monk_abbot' && campaignLv >= 18) {
-      placeSafeCampaignBuilding('enemy', 'monastery', [
-        [4, 3],
-        [3, 3],
-        [8, 3],
-      ]);
-    }
-
-    if (campaignLv >= 21) {
-      // Clash-Royale Twin Flanking Guard Towers overlooking the river crossings
-      placeSafeCampaignBuilding('enemy', 'watchtower', [
-        [4, 5],
-        [3, 5],
-        [3, 4],
-      ]);
-      placeSafeCampaignBuilding('enemy', 'watchtower', [
-        [7, 5],
-        [8, 4],
-        [7, 4],
+    if (spec.isTutorial) {
+      // Gentle training target camp across the bridge (no Guard Tower firing at learning players!)
+      placeSafeCampaignBuilding('enemy', 'homestead', [
+        [4, 2],
+        [7, 2],
       ]);
     } else {
-      placeSafeCampaignBuilding('enemy', 'watchtower', [
-        [6, 5],
-        [5, 5],
-        [7, 4],
+      // CPU Rival Citadel across the river: Homestead + Persona Military Camp + Escalating Guard Towers & Boss Walls
+      placeSafeCampaignBuilding('enemy', 'homestead', [
+        [4, 2],
+        [7, 2],
+        [4, 1],
       ]);
-    }
+      const enemyPrimaryBld: BuildingKind =
+        spec.aiPersona === 'longbow_earl'
+          ? 'archery_range'
+          : spec.aiPersona === 'knight_baron'
+            ? 'stable'
+            : 'barracks';
+      placeSafeCampaignBuilding('enemy', enemyPrimaryBld, [
+        [7, 3],
+        [7, 2],
+        [3, 3],
+      ]);
+      if (spec.aiPersona === 'monk_abbot' && (campaignLv ?? 20) >= 18) {
+        placeSafeCampaignBuilding('enemy', 'monastery', [
+          [4, 3],
+          [3, 3],
+          [8, 3],
+        ]);
+      }
 
-    if (spec.isBossLevel) {
-      placeBlueprintBuilding(state, 'enemy', 'stone_wall', 5, 4);
-      placeBlueprintBuilding(state, 'enemy', 'stone_wall', 6, 4);
+      if ((campaignLv ?? 0) >= 21 || spec.isDailySiege) {
+        // Clash-Royale Twin Flanking Guard Towers overlooking the river crossings
+        placeSafeCampaignBuilding('enemy', 'watchtower', [
+          [4, 5],
+          [3, 5],
+          [3, 4],
+        ]);
+        placeSafeCampaignBuilding('enemy', 'watchtower', [
+          [7, 5],
+          [8, 4],
+          [7, 4],
+        ]);
+      } else {
+        placeSafeCampaignBuilding('enemy', 'watchtower', [
+          [6, 5],
+          [5, 5],
+          [7, 4],
+        ]);
+      }
+
+      if (spec.isBossLevel) {
+        placeBlueprintBuilding(state, 'enemy', 'stone_wall', 5, 4);
+        placeBlueprintBuilding(state, 'enemy', 'stone_wall', 6, 4);
+      }
     }
   }
 
@@ -869,11 +888,11 @@ export function createInitialState(spec: SkirmishSpec): GameState {
   const pv2 = spawnUnit(state, 'player', 'villager', 11.5, 12.5);
   pv2.order = { type: 'gather', tileX: 12, tileY: 11, resource: 'food' };
   const pv3 = spawnUnit(state, 'player', 'villager', 8.5, 11.6);
-  if (campaignLv) {
+  if (isFastSiege) {
     pv3.order = { type: 'gather', tileX: 7, tileY: 11, resource: 'gold' };
   }
   spawnUnit(state, 'player', 'scout', 9.5, 10.6);
-  if (campaignLv) {
+  if (isFastSiege) {
     spawnUnit(state, 'player', 'militia', 10.3, 10.6);
     if (spec.startingPlayerUnits && spec.startingPlayerUnits.length > 0) {
       spawnUnitsAroundKeep(state, 'player', spec.startingPlayerUnits, playerTc);
@@ -901,13 +920,46 @@ export function createInitialState(spec: SkirmishSpec): GameState {
           : 'militia';
     spawnUnit(state, 'enemy', bossGuardKind, 5.6, 4.6);
   }
-  if (campaignLv && spec.startingEnemyUnits && spec.startingEnemyUnits.length > 0) {
+  if (spec.isTutorial) {
+    // Spawn 2 stationary training dummy guards just north of the central bridge in vision range for Arrow Rain!
+    const d1 = spawnUnit(state, 'enemy', 'militia', 8.8, 7.2);
+    const d2 = spawnUnit(state, 'enemy', 'militia', 9.4, 7.1);
+    d1.hp = 35;
+    d1.maxHp = 35;
+    d2.hp = 35;
+    d2.maxHp = 35;
+  }
+  if (isFastSiege && spec.startingEnemyUnits && spec.startingEnemyUnits.length > 0) {
     spawnUnitsAroundKeep(state, 'enemy', spec.startingEnemyUnits, enemyTc);
   }
 
   // Spawn symmetric wild fauna & contested Sacred Relics
   spawnSymmetricWildHorses(state);
   spawnSymmetricRelics(state);
+
+  if (spec.isRevengeMatch) {
+    state.resources.player.gold += 60;
+    state.warCrySec = 6.5;
+    addCallout(
+      state,
+      playerTc.tileX + 1,
+      playerTc.tileY - 0.6,
+      'REVENGE FURY! +60 GOLD & +30% HASTE!',
+      '#fde047',
+      2.6,
+    );
+    emitSound(state, 'war_horn');
+  } else if (isFastSiege && !spec.isTutorial) {
+    addCallout(
+      state,
+      9.2,
+      9.4,
+      `${spec.aiLeaderName}: "Try crossing MY river if you dare!"`,
+      '#fca5a5',
+      2.4,
+    );
+  }
+
   recordTimelinePoint(state);
 
   recomputeFog(state);
@@ -1505,7 +1557,11 @@ export function cmdTrainUnit(
   preferredBuildingId?: number,
 ): boolean {
   if (state.outcome !== 'playing') return false;
-  if (team === 'player' && state.spec.campaignLevel && !isUnitUnlockedForSpec(state.spec, kind)) {
+  if (
+    team === 'player' &&
+    (state.spec.campaignLevel || state.spec.isTutorial || state.spec.isDailySiege) &&
+    !isUnitUnlockedForSpec(state.spec, kind)
+  ) {
     return false;
   }
   if (UNITS[kind].requiresCastleAge && (state.ages?.[team] ?? 1) < 2) return false;
@@ -1890,6 +1946,10 @@ export function cmdTriggerTaunt(state: GameState, tauntId: TauntId) {
   addCallout(state, cx, cy, `[Taunt] ${taunt.quote}`, '#f59e0b', 2.2);
   state.stats.tauntsUsed++;
   if (tauntId === '30') state.recentTauntSec = state.timeSec;
+  if (state.timeSec - (state.lastEnemyTauntSec ?? -40) < 28) {
+    state.warCrySec = Math.max(state.warCrySec ?? 0, 2.8);
+    addCallout(state, cx, cy - 0.55, 'CLAPBACK FURY! +30% HASTE!', '#fde047', 1.8);
+  }
 }
 
 function addBlastEffect(state: GameState, x: number, y: number, radius: number, color: string, ttl = 0.65) {
@@ -1973,7 +2033,7 @@ export function cmdTriggerRoyalAttack(state: GameState, attackId: RoyalAttackId)
   if (state.outcome !== 'playing') return false;
   const spec = ROYAL_ATTACKS[attackId];
   if (!spec) return false;
-  const lv = state.spec.campaignLevel ?? 50;
+  const lv = state.spec.isTutorial ? 15 : state.spec.campaignLevel ?? 50;
   if (lv < spec.unlockLevel) return false;
   if (!state.attackCooldowns) state.attackCooldowns = {};
   if ((state.attackCooldowns[attackId] ?? 0) > 0) return false;
@@ -2350,8 +2410,14 @@ function applyUnitHit(state: GameState, target: Unit, dmg: number) {
   }
   if (target.hp <= 0) {
     target.hp = 0;
-    if (target.team === 'player') state.stats.unitsLost++;
-    else state.stats.enemyUnitsSlain++;
+    if (target.team === 'player') {
+      state.stats.unitsLost++;
+      if (state.stats.unitsLost === 1 && !state.spec.isTutorial) {
+        emitEnemyWarlordTaunt(state, '11', "Hahaha! Is THAT all your 'empire' has?!");
+      }
+    } else {
+      state.stats.enemyUnitsSlain++;
+    }
   }
 }
 
@@ -2364,6 +2430,15 @@ function applyBuildingHit(state: GameState, building: Building, dmg: number) {
   ) {
     state.lastUnderAttackHornSec = state.timeSec;
     emitSound(state, 'war_horn');
+  }
+  if (
+    building.team === 'enemy' &&
+    building.kind === 'town_center' &&
+    building.hp > 0 &&
+    building.hp < building.maxHp * 0.78 &&
+    !state.spec.isTutorial
+  ) {
+    emitEnemyWarlordTaunt(state, '14', "Lucky scratch! You'll NEVER take my Keep!");
   }
   if (building.hp <= 0) {
     building.hp = 0;
@@ -2530,15 +2605,15 @@ function emitEnemyWarlordTaunt(
   const enemyTc = state.buildings.find(
     (b) => b.team === 'enemy' && b.kind === 'town_center' && b.hp > 0,
   );
-  const cx = enemyTc ? enemyTc.tileX + 1 : ENEMY_TC_POS.x + 1;
-  const cy = enemyTc ? enemyTc.tileY + 2.2 : ENEMY_TC_POS.y + 2.2;
+  const cx = enemyTc ? (enemyTc.tileX + 1 + 9.2) * 0.5 : 8.8;
+  const cy = enemyTc ? Math.max(7.6, enemyTc.tileY + 4.4) : 8.8;
   addCallout(
     state,
     cx,
     cy,
     `[${code}] ${state.spec.aiLeaderName}: ${quote}`,
     '#fca5a5',
-    2.4,
+    2.6,
   );
   emitSound(state, sound);
 }
@@ -2614,6 +2689,7 @@ function stepRaidDefenderGarrison(state: GameState) {
 }
 
 function stepEnemyAI(state: GameState) {
+  if (state.spec.isTutorial) return;
   const res = state.resources.enemy;
   const enemyBuildings = state.buildings.filter((b) => b.team === 'enemy' && b.hp > 0);
   const enemyUnits = state.units.filter((u) => u.team === 'enemy' && u.hp > 0);
@@ -3611,9 +3687,12 @@ export function stepGame(state: GameState, dt: number) {
   );
   const blockedForTeam = (team: Team) => (team === 'player' ? blockedForPlayer : blockedForEnemy);
 
-  // Continuous Royal Warchest Supply (Elixir-style flow + 2x Surge in final 45s for Campaign Levels)
-  if (state.spec.campaignLevel && state.mode === 'skirmish') {
-    const campLv = state.spec.campaignLevel;
+  // Continuous Royal Warchest Supply (Elixir-style flow + 2x Surge in final 45s for Campaign, Tutorial & Daily Siege)
+  const isFastSiegeMatch = Boolean(
+    state.spec.campaignLevel || state.spec.isTutorial || state.spec.isDailySiege,
+  );
+  if (isFastSiegeMatch && state.mode === 'skirmish') {
+    const campLv = state.spec.campaignLevel ?? (state.spec.isDailySiege ? 25 : 1);
     const limitSec = state.spec.battleLimitSec ?? 150;
     if (!state.surgeActive && state.timeSec >= limitSec - 45) {
       state.surgeActive = true;
@@ -3656,8 +3735,8 @@ export function stepGame(state: GameState, dt: number) {
 
   // 1. Update buildings: self-assembly progress, farms, training queues, tower/TC arrows
   const buildSpeedMult =
-    (state.spec.modifier === 'timber_boom' ? 1.35 : 1.0) * (state.spec.campaignLevel ? 2.8 : 1.0);
-  const trainSpeedMult = state.spec.campaignLevel ? 2.6 : 1.0;
+    (state.spec.modifier === 'timber_boom' ? 1.35 : 1.0) * (isFastSiegeMatch ? 2.8 : 1.0);
+  const trainSpeedMult = isFastSiegeMatch ? 2.6 : 1.0;
   for (const b of state.buildings) {
     if (b.hp <= 0) continue;
     if (!b.built) {

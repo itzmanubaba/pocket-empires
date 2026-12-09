@@ -30,6 +30,7 @@ import {
 
 export interface SelectedBuildingInspector {
   id: number;
+  team?: 'player' | 'enemy';
   kind: BuildingKind;
   hp: number;
   maxHp: number;
@@ -113,6 +114,10 @@ export interface EmpireHudProps {
   onFocusGhostBreach?: () => void;
   onFilterSelectedKind?: (kind: UnitKind) => void;
   onTriggerRoyalAttack?: (attackId: RoyalAttackId) => void;
+  onOpenBuildingInfo?: (buildingId: number) => void;
+  tutorialStep?: 1 | 2 | 3 | 4 | 5 | 6 | 7 | null;
+  onAdvanceTutorialStep?: () => void;
+  onQuickPlaceTutorialCamp?: () => void;
 }
 
 type TrainCardVisual =
@@ -475,6 +480,38 @@ const HUD_CSS = `
     box-shadow: 0 0 18px 2px rgba(245, 168, 36, 0.52), inset 0 1px 0 rgba(255, 252, 232, 0.7);
     border-color: #fef08a;
   }
+}
+@keyframes pe-spotlight-ring {
+  0%, 100% {
+    box-shadow: 0 0 0 2px #fde047, 0 0 14px rgba(250, 204, 21, 0.75);
+    border-color: #fef08a;
+  }
+  50% {
+    box-shadow: 0 0 0 3.5px #fef08a, 0 0 22px rgba(245, 158, 11, 0.95);
+    border-color: #ffffff;
+  }
+}
+.pe-tutorial-spotlight {
+  animation: pe-spotlight-ring 1.15s infinite ease-in-out !important;
+  z-index: 4;
+}
+.pe-tutorial-coach {
+  pointer-events: auto;
+  margin: 6px 8px 0;
+  max-width: min(460px, calc(100vw - 154px));
+  padding: 7px 11px;
+  border-radius: 13px;
+  background: linear-gradient(135deg, rgba(15, 23, 42, 0.92) 0%, rgba(30, 41, 59, 0.88) 100%);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1.5px solid #fde047;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.48), 0 0 16px rgba(250, 204, 21, 0.25);
+  color: #fffbeb;
+  font-size: 11px;
+  line-height: 1.32;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
 }
 .pe-hud-root {
   position: absolute;
@@ -1362,6 +1399,10 @@ export function EmpireHud({
   onFocusGhostBreach,
   onFilterSelectedKind,
   onTriggerRoyalAttack,
+  onOpenBuildingInfo,
+  tutorialStep = null,
+  onAdvanceTutorialStep,
+  onQuickPlaceTutorialCamp,
 }: EmpireHudProps) {
   const [preferredDockMode, setPreferredDockMode] = useState<'train' | 'build'>(
     mode === 'base_builder' ? 'build' : 'train',
@@ -1371,10 +1412,18 @@ export function EmpireHud({
   const [fallbackSettingsOpen, setFallbackSettingsOpen] = useState(false);
   const [localEmpireName, setLocalEmpireName] = useState(spec.mapName || '');
   const [lastBuilderMapName, setLastBuilderMapName] = useState(spec.mapName || '');
+  const [lastSpecSeed, setLastSpecSeed] = useState(spec.seed);
 
   if (mode !== lastMode) {
     setLastMode(mode);
     setPreferredDockMode(mode === 'base_builder' ? 'build' : 'train');
+  }
+
+  if (spec.seed !== lastSpecSeed) {
+    setLastSpecSeed(spec.seed);
+    if (mode !== 'base_builder') {
+      setPreferredDockMode('train');
+    }
   }
 
   if (spec.mapName !== lastBuilderMapName) {
@@ -1484,7 +1533,7 @@ export function EmpireHud({
                 data-testid="hud-speed-toggle"
                 className={`pe-speed-btn pe-hud-tabular ${
                   gameSpeed > 1 ? 'pe-speed-btn-fast' : ''
-                }`}
+                } ${tutorialStep === 4 ? 'pe-tutorial-spotlight' : ''}`}
                 title="Toggle Battle Speed (1× / 1.5× / 2×)"
                 aria-label={`Battle Speed ${gameSpeed}x`}
                 aria-pressed={gameSpeed > 1}
@@ -1533,7 +1582,9 @@ export function EmpireHud({
                   data-testid="hud-settings-btn"
                   aria-label="Settings"
                   title="Settings"
-                  className="pe-glass-ctrl-btn pe-glass-icon-circle"
+                  className={`pe-glass-ctrl-btn pe-glass-icon-circle ${
+                    tutorialStep === 4 ? 'pe-tutorial-spotlight' : ''
+                  }`}
                   onClick={handleSettingsPress}
                 >
                   <GearSvg size={15} />
@@ -1603,7 +1654,9 @@ export function EmpireHud({
                   data-testid="hud-settings-btn"
                   aria-label="Settings"
                   title="Settings"
-                  className="pe-glass-ctrl-btn pe-glass-icon-circle"
+                  className={`pe-glass-ctrl-btn pe-glass-icon-circle ${
+                    tutorialStep === 4 ? 'pe-tutorial-spotlight' : ''
+                  }`}
                   onClick={handleSettingsPress}
                 >
                   <GearSvg size={15} />
@@ -1796,7 +1849,7 @@ export function EmpireHud({
           )}
 
           <div className="pe-top-left-subrow">
-            {spec.campaignLevel && (
+            {(spec.campaignLevel || spec.isTutorial || spec.isDailySiege) && (
               <div
                 data-testid="hud-level-pill"
                 className="pe-horse-buff-badge pe-hud-tabular"
@@ -1817,13 +1870,23 @@ export function EmpireHud({
                 <EmpireIcon name={snapshot.surgeActive ? 'bolt' : 'swords'} size={11} />
                 <span>
                   {snapshot.surgeActive
-                    ? `Lv.${spec.campaignLevel} · 2× SURGE!`
-                    : `Lv.${spec.campaignLevel} · vs ${spec.aiLeaderName}`}
+                    ? `${
+                        spec.isTutorial
+                          ? 'Training'
+                          : spec.isDailySiege
+                            ? `Daily #${spec.puzzleNumber}`
+                            : `Lv.${spec.campaignLevel}`
+                      } · 2× SURGE!`
+                    : spec.isTutorial
+                      ? 'Prologue · Training Siege'
+                      : spec.isDailySiege
+                        ? `Daily #${spec.puzzleNumber} · vs ${spec.aiLeaderName}`
+                        : `Lv.${spec.campaignLevel} · vs ${spec.aiLeaderName}`}
                 </span>
               </div>
             )}
 
-            {spec.campaignLevel && spec.specialtyTitle && (
+            {(spec.campaignLevel || spec.isDailySiege) && spec.specialtyTitle && (
               <div
                 data-testid="hud-specialty-pill"
                 className="pe-horse-buff-badge"
@@ -1921,33 +1984,103 @@ export function EmpireHud({
             )}
           </div>
 
-          {whisper && (
-            <div data-testid="hud-whisper-pill" className="pe-whisper-pill">
-              <EmpireIcon name={whisperIconName} size={12} />
-              <span
-                style={{
-                  overflow: 'hidden',
-                  display: '-webkit-box',
-                  WebkitLineClamp: 1,
-                  WebkitBoxOrient: 'vertical',
-                }}
-              >
-                {stripEmoji(whisper.text)}
-              </span>
-            </div>
-          )}
-
-          {showOnboarding && (
-            <div className="pe-top-left-subrow">
-              <div
-                data-testid="hud-onboarding-steps"
-                className="pe-whisper-pill"
-                style={{ margin: 0 }}
-              >
-                <EmpireIcon name={spec.campaignLevel ? 'swords' : !done1 ? 'villager' : !done2 ? 'barracks' : 'swords'} size={11} />
-                <span>{activeOnboardingText}</span>
+          {spec.isTutorial && tutorialStep ? (
+            <div data-testid="hud-tutorial-coach" className="pe-tutorial-coach">
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                <span style={{ fontWeight: 900, color: '#fde047', fontSize: '10.5px', letterSpacing: '0.04em', textTransform: 'uppercase' }}>
+                  {tutorialStep === 1 && 'Step 1 / 6 · Train Troops Fast'}
+                  {tutorialStep === 2 && 'Step 2 / 6 · Expand Your Village'}
+                  {tutorialStep === 3 && 'Step 3 / 6 · Building Name & [I] Info'}
+                  {tutorialStep === 4 && 'Step 4 / 6 · Why Settings Matter'}
+                  {tutorialStep === 5 && 'Step 5 / 6 · Fire a Royal Attack'}
+                  {tutorialStep === 6 && 'Step 6 / 6 · Cross the River & Siege!'}
+                  {tutorialStep === 7 && 'All Controls Mastered!'}
+                </span>
+                {tutorialStep < 6 && onAdvanceTutorialStep && (
+                  <button
+                    type="button"
+                    data-testid="hud-tutorial-next-btn"
+                    className="pe-inspector-chip"
+                    onClick={onAdvanceTutorialStep}
+                  >
+                    <span>Skip Step</span>
+                  </button>
+                )}
               </div>
+
+              <div style={{ color: '#f8fafc', fontWeight: 600 }}>
+                {tutorialStep === 1 &&
+                  'Tap the glowing Swordsman card below — troops train in 2s and deal 2× siege damage to enemy Keeps.'}
+                {tutorialStep === 2 &&
+                  'Tap Build → Camp (+5 Max Pop & forward resource drop-off), then tap green grass to place it.'}
+                {tutorialStep === 3 &&
+                  'Tap any building on the map (or Keep below) to see its Name + "i" badge, then tap Info [I] — the game pauses while you read!'}
+                {tutorialStep === 4 &&
+                  'Tap 1× Speed top-left for 1.5×/2× buildup pace, or Gear top-right to inspect Horn Alerts, Lute Music & Minimap Radar.'}
+                {tutorialStep === 5 &&
+                  'Tap glowing Arrow Rain [C] above your squad bar to bombard enemy guards across the bridge!'}
+                {tutorialStep === 6 &&
+                  'Tap Siege Keep! — your Swordsmen charge the bridge while your Fire Dragon flies straight over the river!'}
+                {tutorialStep === 7 &&
+                  'Watch your army & Fire Dragon raze the Training Keep to unlock Level 1 & Today’s Daily Siege!'}
+              </div>
+
+              {tutorialStep === 2 && onQuickPlaceTutorialCamp && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <button
+                    type="button"
+                    data-testid="hud-tutorial-quick-camp-btn"
+                    className="pe-inspector-chip pe-inspector-chip-active"
+                    onClick={onQuickPlaceTutorialCamp}
+                  >
+                    <EmpireIcon name="camp" size={11} />
+                    <span>Place Camp Beside Keep</span>
+                  </button>
+                </div>
+              )}
             </div>
+          ) : (
+            <>
+              {whisper && (
+                <div data-testid="hud-whisper-pill" className="pe-whisper-pill">
+                  <EmpireIcon name={whisperIconName} size={12} />
+                  <span
+                    style={{
+                      overflow: 'hidden',
+                      display: '-webkit-box',
+                      WebkitLineClamp: 1,
+                      WebkitBoxOrient: 'vertical',
+                    }}
+                  >
+                    {stripEmoji(whisper.text)}
+                  </span>
+                </div>
+              )}
+
+              {showOnboarding && (
+                <div className="pe-top-left-subrow">
+                  <div
+                    data-testid="hud-onboarding-steps"
+                    className="pe-whisper-pill"
+                    style={{ margin: 0 }}
+                  >
+                    <EmpireIcon
+                      name={
+                        spec.campaignLevel
+                          ? 'swords'
+                          : !done1
+                            ? 'villager'
+                            : !done2
+                              ? 'barracks'
+                              : 'swords'
+                      }
+                      size={11}
+                    />
+                    <span>{activeOnboardingText}</span>
+                  </div>
+                </div>
+              )}
+            </>
           )}
         </div>
       </div>
@@ -1963,17 +2096,28 @@ export function EmpireHud({
                 (() => {
                   const sb = snapshot.selectedBuilding;
                   const bSpec = BUILDINGS[sb.kind];
+                  const isEnemyBld = sb.team === 'enemy';
                   const canRally =
-                    sb.kind !== 'homestead' && sb.kind !== 'farm' && sb.kind !== 'stone_wall';
+                    !isEnemyBld &&
+                    sb.kind !== 'homestead' &&
+                    sb.kind !== 'farm' &&
+                    sb.kind !== 'stone_wall';
                   return (
                     <>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, flexWrap: 'wrap' }}>
                         <EmpireIcon name={sb.kind} size={13} />
-                        <span style={{ fontWeight: 800, color: '#fef3c7' }}>{bSpec.shortName}</span>
+                        <span
+                          style={{
+                            fontWeight: 800,
+                            color: isEnemyBld ? '#fecaca' : '#fef3c7',
+                          }}
+                        >
+                          {isEnemyBld ? `${spec.aiLeaderName}'s ${bSpec.name}` : bSpec.name}
+                        </span>
                         <span style={{ color: 'rgba(203, 213, 225, 0.85)', fontSize: '10px' }}>
                           {Math.ceil(sb.hp)}/{sb.maxHp} HP
                         </span>
-                        {sb.queue.length > 0 && (
+                        {!isEnemyBld && sb.queue.length > 0 && (
                           <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
                             <span style={{ color: '#93c5fd', fontSize: '10px', fontWeight: 800 }}>
                               {sb.trainProgressPct}%
@@ -1995,6 +2139,38 @@ export function EmpireHud({
                       </div>
 
                       <div style={{ display: 'flex', alignItems: 'center', gap: '4px', marginLeft: 'auto' }}>
+                        {onOpenBuildingInfo && (
+                          <button
+                            type="button"
+                            data-testid="hud-building-info-btn"
+                            className={`pe-inspector-chip pe-inspector-chip-active ${
+                              tutorialStep === 3 ? 'pe-tutorial-spotlight' : ''
+                            }`}
+                            title={`Inspect ${bSpec.name} stats & unlocks [I] (pauses battle)`}
+                            onClick={() => onOpenBuildingInfo(sb.id)}
+                          >
+                            <span
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                width: '13px',
+                                height: '13px',
+                                borderRadius: '999px',
+                                background: '#f59e0b',
+                                color: '#140f0a',
+                                fontFamily: 'Georgia, serif',
+                                fontStyle: 'italic',
+                                fontWeight: 900,
+                                fontSize: '10px',
+                                lineHeight: 1,
+                              }}
+                            >
+                              i
+                            </span>
+                            <span>Info [I]</span>
+                          </button>
+                        )}
                         {canRally && (
                           <button
                             type="button"
@@ -2008,7 +2184,7 @@ export function EmpireHud({
                             <span>{rallyMode ? 'Tap Map…' : 'Rally'}</span>
                           </button>
                         )}
-                        {sb.kind === 'town_center' && (
+                        {!isEnemyBld && sb.kind === 'town_center' && (
                           <button
                             type="button"
                             data-testid="hud-town-bell-btn"
@@ -2023,7 +2199,7 @@ export function EmpireHud({
                             <span>{snapshot.townBellActive ? 'All Clear' : 'Town Bell'}</span>
                           </button>
                         )}
-                        {sb.kind !== 'town_center' && onDemolishSelectedBuilding && (
+                        {!isEnemyBld && sb.kind !== 'town_center' && onDemolishSelectedBuilding && (
                           <button
                             type="button"
                             data-testid="hud-demolish-selected-btn"
@@ -2084,7 +2260,7 @@ export function EmpireHud({
 
         {/* Tactical Royal Attacks Bar (Unlocked one-tap abilities + next unlock preview) */}
         {!isBaseBuilder &&
-          spec.campaignLevel !== undefined &&
+          (spec.campaignLevel !== undefined || spec.isTutorial || spec.isDailySiege) &&
           (() => {
             const unlockedSpecs = getUnlockedRoyalAttacks(spec);
             const unlockedIdSet = new Set(unlockedSpecs.map((a) => a.id));
@@ -2108,7 +2284,11 @@ export function EmpireHud({
                       type="button"
                       data-testid={`hud-attack-${atkId}`}
                       disabled={!ready}
-                      className={`pe-attack-pill ${warCryLive ? 'pe-attack-pill-active' : ''}`}
+                      className={`pe-attack-pill ${warCryLive ? 'pe-attack-pill-active' : ''} ${
+                        tutorialStep === 5 && atkId === 'arrow_volley'
+                          ? 'pe-tutorial-spotlight'
+                          : ''
+                      }`}
                       title={`${atk.name} [${atk.hotkey}] — ${atk.description}`}
                       onClick={() => onTriggerRoyalAttack?.(atkId)}
                     >
@@ -2188,7 +2368,9 @@ export function EmpireHud({
               <button
                 type="button"
                 data-testid="hud-keep-btn"
-                className="pe-micro-pill"
+                className={`pe-micro-pill ${
+                  tutorialStep === 3 && !snapshot.selectedBuilding ? 'pe-tutorial-spotlight' : ''
+                }`}
                 title="Select & focus your Town Center [H]"
                 onClick={() => onFocusKeep?.()}
               >
@@ -2200,7 +2382,9 @@ export function EmpireHud({
             {!isBaseBuilder && (
               <button
                 type="button"
-                className="pe-micro-pill pe-micro-pill-siege"
+                className={`pe-micro-pill pe-micro-pill-siege ${
+                  tutorialStep === 6 ? 'pe-tutorial-spotlight' : ''
+                }`}
                 onClick={onSiegeEnemyKeep}
               >
                 <EmpireIcon name="target" size={11} />
@@ -2264,7 +2448,9 @@ export function EmpireHud({
               <button
                 type="button"
                 aria-pressed={dockMode === 'build'}
-                className={`pe-mode-btn ${dockMode === 'build' ? 'pe-mode-btn-active' : ''}`}
+                className={`pe-mode-btn ${dockMode === 'build' ? 'pe-mode-btn-active' : ''} ${
+                  tutorialStep === 2 && dockMode !== 'build' ? 'pe-tutorial-spotlight' : ''
+                }`}
                 onClick={() => setPreferredDockMode('build')}
               >
                 <EmpireIcon name="hammer" size={11} />
@@ -2299,7 +2485,9 @@ export function EmpireHud({
                   key={kind}
                   type="button"
                   data-testid={`hud-train-${kind}`}
-                  className={`pe-command-card ${!hasPrereq ? 'pe-command-card-locked' : ''}`}
+                  className={`pe-command-card ${!hasPrereq ? 'pe-command-card-locked' : ''} ${
+                    tutorialStep === 1 && kind === 'militia' ? 'pe-tutorial-spotlight' : ''
+                  }`}
                   title={`${unitSpec.name} — ${unitSpec.description}`}
                   disabled={disabled}
                   onClick={() => onTrainUnit(kind)}
@@ -2405,6 +2593,10 @@ export function EmpireHud({
                   data-testid={`hud-build-${kind}`}
                   className={`pe-command-card ${isPlacing ? 'pe-command-card-active' : ''} ${
                     !affordable && !isPlacing ? 'pe-command-card-locked' : ''
+                  } ${
+                    tutorialStep === 2 && kind === 'homestead' && !isPlacing
+                      ? 'pe-tutorial-spotlight'
+                      : ''
                   }`}
                   title={`${bSpec.name} [${bSpec.hotkey}] — ${bSpec.description}`}
                   onClick={() => {

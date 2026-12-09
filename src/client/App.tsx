@@ -10,11 +10,16 @@ import {
   clampCampaignLevel,
   createEmptyCampaignProgress,
   getCampaignLevelSpec,
+  getTodayDailySiegeSpec,
+  getTutorialSpec,
   recordCampaignResult,
+  recordDailySiegeResult,
   sanitizeCampaignProgress,
   type CampaignProgress,
 } from '../engine/campaign.js';
+import { todayDateKey } from '../engine/rng.js';
 import {
+  canPlaceBuilding,
   cmdAdvanceAge,
   cmdAttackEnemyKeep,
   cmdCancelQueueItem,
@@ -41,6 +46,7 @@ import type {
   TauntId,
   UnitKind,
 } from '../types/rts.js';
+import BuildingInfoModal from '../ui/BuildingInfoModal.js';
 import ChronicleModal from '../ui/ChronicleModal.js';
 import EmpireHud, {
   type HudSnapshot,
@@ -128,7 +134,7 @@ function makeSnapshot(
   let selectedBuilding: SelectedBuildingInspector | null = null;
   if (selectedBuildingId !== null) {
     const sb = state.buildings.find(
-      (b) => b.id === selectedBuildingId && b.team === 'player' && b.hp > 0,
+      (b) => b.id === selectedBuildingId && b.hp > 0,
     );
     if (sb) {
       const head = sb.queue[0];
@@ -144,6 +150,7 @@ function makeSnapshot(
           : 0;
       selectedBuilding = {
         id: sb.id,
+        team: sb.team,
         kind: sb.kind,
         hp: sb.hp,
         maxHp: sb.maxHp,
@@ -222,8 +229,11 @@ export default function App() {
   const [demolishMode, setDemolishMode] = useState(false);
   const [rallyMode, setRallyMode] = useState(false);
   const [paused, setPaused] = useState(false);
+  const [buildingInfoId, setBuildingInfoId] = useState<number | null>(null);
+  const [tutorialStep, setTutorialStep] = useState<1 | 2 | 3 | 4 | 5 | 6 | 7 | null>(null);
   const [isNewBestCrowns, setIsNewBestCrowns] = useState(false);
   const [isNewBestTime, setIsNewBestTime] = useState(false);
+  const [settledGrudge, setSettledGrudge] = useState(false);
   const [focusTarget, setFocusTarget] = useState<{
     tileX: number;
     tileY: number;
@@ -284,18 +294,19 @@ export default function App() {
     setSnapshot(makeSnapshot(ambient));
   }, []);
 
-  const startCampaignLevel = useCallback((levelInput: number) => {
+  const launchBattleWithSpec = useCallback((spec: SkirmishSpec, startTutStep: 1 | null) => {
     unlockAudio();
-    const lv = clampCampaignLevel(levelInput);
-    const spec = getCampaignLevelSpec(lv);
     const next = createInitialState(spec);
     matchIdRef.current += 1;
     completionHandledRef.current = '';
     accRef.current = 0;
     controlGroupsRef.current = {};
     stateRef.current = next;
-    setSelectedLevel(lv);
     setActiveSpec(spec);
+    setTutorialStep(startTutStep);
+    if (startTutStep !== null) {
+      setGameSpeed(1);
+    }
 
     const vanguard = next.units
       .filter((u) => u.team === 'player' && u.hp > 0 && u.kind !== 'villager')
@@ -309,22 +320,45 @@ export default function App() {
     setDemolishMode(false);
     setRallyMode(false);
     setPaused(false);
+    setBuildingInfoId(null);
     setIsNewBestCrowns(false);
     setIsNewBestTime(false);
+    setSettledGrudge(false);
     setSettingsOpen(false);
     setWhisper(getInstantAdvisorWhisper(next));
     setScreen('game');
     if (!isLocalHost) journeys.start();
   }, []);
 
+  const startCampaignLevel = useCallback(
+    (levelInput: number, forceRevenge = false) => {
+      const lv = clampCampaignLevel(levelInput);
+      setSelectedLevel(lv);
+      const hasGrudge = forceRevenge || Boolean(campaignProgress.levels[lv]?.grudgeActive);
+      const spec = getCampaignLevelSpec(lv);
+      launchBattleWithSpec(hasGrudge ? { ...spec, isRevengeMatch: true } : spec, null);
+    },
+    [campaignProgress.levels, launchBattleWithSpec],
+  );
+
+  const startTutorialBattle = useCallback(() => {
+    launchBattleWithSpec(getTutorialSpec(), 1);
+  }, [launchBattleWithSpec]);
+
+  const startDailySiegeBattle = useCallback(() => {
+    launchBattleWithSpec(getTodayDailySiegeSpec(), null);
+  }, [launchBattleWithSpec]);
+
   const returnToCampaignHome = useCallback(
     (levelToPreview?: number) => {
       const lv = clampCampaignLevel(levelToPreview ?? selectedLevel);
       setSettingsOpen(false);
       setPaused(false);
+      setBuildingInfoId(null);
       setPlacementKind(null);
       setDemolishMode(false);
       setRallyMode(false);
+      setTutorialStep(null);
       selectedUnitIdsRef.current = [];
       selectedBuildingIdRef.current = null;
       setSelectedUnitIds([]);
@@ -359,6 +393,32 @@ export default function App() {
     const lv = st.spec.campaignLevel ?? 1;
 
     setCampaignProgress((prev) => {
+      if (st.spec.isTutorial) {
+        const nextProg: CampaignProgress = {
+          ...prev,
+          tutorialCompleted: summary.victory ? true : prev.tutorialCompleted,
+          matchesPlayed: prev.matchesPlayed + 1,
+          wins: prev.wins + (summary.victory ? 1 : 0),
+        };
+        setIsNewBestCrowns(false);
+        setIsNewBestTime(false);
+        saveLocal('empire:campaign:v1', nextProg);
+        return nextProg;
+      }
+
+      if (st.spec.isDailySiege) {
+        const dailyRes = recordDailySiegeResult(
+          prev,
+          st.spec.dateKey || todayDateKey(),
+          summary.victory,
+          summary.crowns,
+        );
+        setIsNewBestCrowns(dailyRes.isNewBestCrowns);
+        setIsNewBestTime(false);
+        saveLocal('empire:campaign:v1', dailyRes.nextProgress);
+        return dailyRes.nextProgress;
+      }
+
       const result = recordCampaignResult(
         prev,
         lv,
@@ -369,6 +429,7 @@ export default function App() {
       );
       setIsNewBestCrowns(result.isNewBestCrowns);
       setIsNewBestTime(result.isNewBestTime);
+      setSettledGrudge(Boolean(result.settledGrudge));
       if (summary.victory && lv < TOTAL_CAMPAIGN_LEVELS) {
         setSelectedLevel(result.nextProgress.selectedLevel);
       }
@@ -384,7 +445,11 @@ export default function App() {
   }, []);
 
   const effectiveSimSpeed =
-    screen === 'war_room' ? 0.35 : paused || settingsOpen ? 0 : gameSpeed;
+    screen === 'war_room'
+      ? 0.35
+      : paused || settingsOpen || buildingInfoId !== null
+        ? 0
+        : gameSpeed;
 
   useFixedSimulationLoop(true, effectiveSimSpeed, (elapsedSec) => {
     const st = stateRef.current;
@@ -410,7 +475,10 @@ export default function App() {
       return;
     }
 
-    stepAmbienceAudio(!paused && !settingsOpen && st.outcome === 'playing', true);
+    stepAmbienceAudio(
+      !paused && !settingsOpen && buildingInfoId === null && st.outcome === 'playing',
+      true,
+    );
 
     if (st.soundEvents.length > 0) {
       flushStateSounds(st.soundEvents);
@@ -460,6 +528,29 @@ export default function App() {
     setSnapshot(makeSnapshot(st, tc.id, []));
     panToTile(tc.tileX + tc.size * 0.5, tc.tileY + tc.size * 0.5);
   }, [panToTile]);
+
+  const handleOpenBuildingInfo = useCallback(
+    (targetId?: number) => {
+      unlockAudio();
+      const st = stateRef.current;
+      const resolvedId =
+        targetId ??
+        selectedBuildingIdRef.current ??
+        st.buildings.find((b) => b.team === 'player' && b.hp > 0 && b.kind === 'town_center')?.id ??
+        null;
+      if (resolvedId === null) return;
+      selectedUnitIdsRef.current = [];
+      selectedBuildingIdRef.current = resolvedId;
+      setSelectedUnitIds([]);
+      setSelectedBuildingId(resolvedId);
+      setBuildingInfoId(resolvedId);
+      if (tutorialStep === 3) {
+        setTutorialStep(4);
+      }
+      setSnapshot(makeSnapshot(st, resolvedId, []));
+    },
+    [tutorialStep],
+  );
 
   useWindowKeydown(screen === 'game', (e) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
@@ -518,6 +609,20 @@ export default function App() {
       return;
     }
 
+    if (isLocalHost && e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'd') {
+      e.preventDefault();
+      if (st.outcome !== 'playing') return;
+      st.outcome = 'defeat';
+      st.timeSec = 64;
+      st.stats.unitsLost = 4;
+      if (!st.timeline) st.timeline = [];
+      st.timeline.push({ t: 32, playerPower: 220, enemyPower: 260 });
+      st.timeline.push({ t: 64, playerPower: 40, enemyPower: 410 });
+      setSnapshot(makeSnapshot(st, selectedBuildingIdRef.current, selectedUnitIdsRef.current));
+      handleMatchCompletion(st);
+      return;
+    }
+
     if (e.ctrlKey && !e.shiftKey && !e.altKey && ['1', '2', '3', '4'].includes(e.key)) {
       e.preventDefault();
       if (selectedUnitIdsRef.current.length > 0) {
@@ -529,10 +634,21 @@ export default function App() {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
 
     if (e.key === 'Escape') {
-      if (settingsOpen) setSettingsOpen(false);
+      if (buildingInfoId !== null) setBuildingInfoId(null);
+      else if (settingsOpen) setSettingsOpen(false);
       else if (rallyMode) setRallyMode(false);
       else if (demolishMode) setDemolishMode(false);
       else setPlacementKind(null);
+      return;
+    }
+
+    if (e.key.toLowerCase() === 'i' && st.outcome === 'playing') {
+      e.preventDefault();
+      if (buildingInfoId !== null) {
+        setBuildingInfoId(null);
+      } else {
+        handleOpenBuildingInfo();
+      }
       return;
     }
 
@@ -729,9 +845,36 @@ export default function App() {
       if (placementKind !== 'stone_wall') {
         setPlacementKind(null);
       }
+      if (tutorialStep === 2) {
+        setTutorialStep(3);
+      }
       flushStateSounds(st.soundEvents);
       setSnapshot(makeSnapshot(st, selectedBuildingIdRef.current, selectedUnitIds));
     }
+  };
+
+  const handleQuickPlaceTutorialCamp = () => {
+    unlockAudio();
+    const st = stateRef.current;
+    const spots: ReadonlyArray<readonly [number, number]> = [
+      [11, 14],
+      [8, 14],
+      [12, 13],
+      [7, 13],
+      [10, 14],
+    ];
+    for (const [sx, sy] of spots) {
+      if (canPlaceBuilding(st, 'player', 'homestead', sx, sy)) {
+        if (cmdPlaceBuilding(st, 'player', 'homestead', sx, sy, selectedUnitIds)) {
+          setPlacementKind(null);
+          if (tutorialStep === 2) setTutorialStep(3);
+          flushStateSounds(st.soundEvents);
+          setSnapshot(makeSnapshot(st, selectedBuildingIdRef.current, selectedUnitIds));
+          return;
+        }
+      }
+    }
+    if (tutorialStep === 2) setTutorialStep(3);
   };
 
   const handleDemolishAt = (tileX: number, tileY: number) => {
@@ -815,6 +958,9 @@ export default function App() {
     const st = stateRef.current;
     const ok = cmdTrainUnit(st, 'player', kind, selectedBuildingId ?? undefined);
     if (ok) {
+      if (tutorialStep === 1) {
+        setTutorialStep(2);
+      }
       flushStateSounds(st.soundEvents);
       setSnapshot(makeSnapshot(st, selectedBuildingIdRef.current, selectedUnitIds));
     }
@@ -824,6 +970,9 @@ export default function App() {
     unlockAudio();
     const st = stateRef.current;
     if (cmdTriggerRoyalAttack(st, attackId)) {
+      if (tutorialStep === 5) {
+        setTutorialStep(6);
+      }
       flushStateSounds(st.soundEvents);
       setSnapshot(makeSnapshot(st, selectedBuildingIdRef.current, selectedUnitIds));
     }
@@ -846,12 +995,23 @@ export default function App() {
   };
 
   const cycleSpeed = () => {
+    if (tutorialStep === 4) {
+      setTutorialStep(5);
+    }
     setGameSpeed((s) => {
       const next = s === 1 ? 1.5 : s === 1.5 ? 2 : 1;
       saveLocal('empire:pref:speed', next);
       return next;
     });
   };
+
+  const todayKey = todayDateKey();
+  const dailySpecPreview = getTodayDailySiegeSpec(todayKey);
+  const todayDateLabel = new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    day: 'numeric',
+  }).format(new Date());
+  const dailyClearedToday = (campaignProgress.dailyCrownsByDate?.[todayKey] ?? 0) > 0;
 
   const isTerminalOutcome = st.outcome === 'victory' || st.outcome === 'defeat';
 
@@ -903,6 +1063,7 @@ export default function App() {
         onPlaceBuildingAt={handlePlaceBuildingAt}
         onSetRallyPoint={handleSetRallyPoint}
         onDemolishAt={handleDemolishAt}
+        onOpenBuildingInfo={handleOpenBuildingInfo}
         onCancelPlacement={() => {
           setPlacementKind(null);
           setDemolishMode(false);
@@ -916,6 +1077,11 @@ export default function App() {
           selectedLevel={selectedLevel}
           onSelectLevel={handleSelectCampaignLevel}
           onStartLevel={startCampaignLevel}
+          onStartTutorial={startTutorialBattle}
+          onStartDailySiege={startDailySiegeBattle}
+          todayDateLabel={todayDateLabel}
+          dailyPuzzleNumber={dailySpecPreview.puzzleNumber}
+          dailyClearedToday={dailyClearedToday}
           onOpenSettings={() => setSettingsOpen(true)}
         />
       ) : (
@@ -957,7 +1123,13 @@ export default function App() {
             onAdvanceAge={handleAdvanceAge}
             onToggleSpeed={cycleSpeed}
             onToggleMute={toggleMute}
-            onOpenSettings={() => setSettingsOpen(true)}
+            onOpenBuildingInfo={handleOpenBuildingInfo}
+            onOpenSettings={() => {
+              if (tutorialStep === 4) {
+                setTutorialStep(5);
+              }
+              setSettingsOpen(true);
+            }}
             onAskScout={() => {
               unlockAudio();
               void askHybridScoutAdvisor(stateRef.current).then((w) => setWhisper(w));
@@ -965,11 +1137,21 @@ export default function App() {
             onSelectSquad={handleSelectSquad}
             onSiegeEnemyKeep={() => {
               unlockAudio();
+              if (tutorialStep === 6) {
+                setTutorialStep(7);
+              }
               cmdAttackEnemyKeep(stateRef.current, 'player');
               flushStateSounds(stateRef.current.soundEvents);
             }}
             onTrainUnit={handleTrainUnit}
             onTriggerRoyalAttack={handleTriggerRoyalAttack}
+            tutorialStep={activeSpec.isTutorial ? tutorialStep : null}
+            onAdvanceTutorialStep={() =>
+              setTutorialStep((prev) =>
+                prev && prev < 6 ? ((prev + 1) as 2 | 3 | 4 | 5 | 6) : 6,
+              )
+            }
+            onQuickPlaceTutorialCamp={handleQuickPlaceTutorialCamp}
             onSelectPlacement={(kind) => {
               unlockAudio();
               if (kind !== null) {
@@ -982,22 +1164,45 @@ export default function App() {
             onExitToWarRoom={() => returnToCampaignHome(currentActiveLevel)}
           />
 
+          {buildingInfoId !== null && !isTerminalOutcome && (
+            <BuildingInfoModal
+              building={
+                st.buildings.find((b) => b.id === buildingInfoId && b.hp > 0) ?? null
+              }
+              spec={activeSpec}
+              onClose={() => setBuildingInfoId(null)}
+            />
+          )}
+
           {isTerminalOutcome && (
             <ChronicleModal
               state={st}
               epigraph={epigraph}
               isNewBestCrowns={isNewBestCrowns}
               isNewBestTime={isNewBestTime}
+              settledGrudge={settledGrudge}
               totalCampaignCrowns={campaignProgress.totalCrowns}
+              dailyStreak={campaignProgress.dailyStreak ?? 0}
+              onStartCampaignLevel1={() => startCampaignLevel(1)}
+              onTakeRevenge={() => {
+                if (activeSpec.isDailySiege) startDailySiegeBattle();
+                else startCampaignLevel(currentActiveLevel, true);
+              }}
               onNextLevel={
+                !activeSpec.isTutorial &&
+                !activeSpec.isDailySiege &&
                 currentActiveLevel < TOTAL_CAMPAIGN_LEVELS
                   ? () => startCampaignLevel(currentActiveLevel + 1)
                   : undefined
               }
-              onReplay={() => startCampaignLevel(currentActiveLevel)}
+              onReplay={() => {
+                if (activeSpec.isTutorial) startTutorialBattle();
+                else if (activeSpec.isDailySiege) startDailySiegeBattle();
+                else startCampaignLevel(currentActiveLevel);
+              }}
               onBackToLevels={() =>
                 returnToCampaignHome(
-                  st.outcome === 'victory'
+                  st.outcome === 'victory' && !activeSpec.isTutorial && !activeSpec.isDailySiege
                     ? Math.min(TOTAL_CAMPAIGN_LEVELS, currentActiveLevel + 1)
                     : currentActiveLevel,
                 )
@@ -1032,7 +1237,12 @@ export default function App() {
           })
         }
         onTaunt={handleTaunt}
-        onRestartLevel={() => startCampaignLevel(currentActiveLevel)}
+        onPlayTutorial={startTutorialBattle}
+        onRestartLevel={() => {
+          if (activeSpec.isTutorial) startTutorialBattle();
+          else if (activeSpec.isDailySiege) startDailySiegeBattle();
+          else startCampaignLevel(currentActiveLevel);
+        }}
         onExitToLevels={() => returnToCampaignHome(currentActiveLevel)}
         campaignProgress={campaignProgress}
         onResetCampaign={handleResetCampaign}

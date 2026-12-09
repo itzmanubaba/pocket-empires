@@ -11,7 +11,8 @@ import {
   type SkirmishSpec,
   type UnitKind,
 } from '../types/rts.js';
-import { hashString } from './rng.js';
+import { generateDailySpec } from './dailyGenerator.js';
+import { hashString, todayDateKey } from './rng.js';
 
 export const TOTAL_CAMPAIGN_LEVELS = 50;
 export const MAX_CAMPAIGN_CROWNS = TOTAL_CAMPAIGN_LEVELS * 3;
@@ -1145,14 +1146,118 @@ const LEVEL_SPECIALTIES: Record<number, LevelSpecialtyConfig> = {
 };
 
 export function isUnitUnlockedForSpec(spec: SkirmishSpec, kind: UnitKind): boolean {
+  if (spec.isTutorial) {
+    return (
+      kind === 'villager' ||
+      kind === 'scout' ||
+      kind === 'militia' ||
+      kind === 'archer' ||
+      kind === 'pikeman' ||
+      kind === 'knight' ||
+      kind === 'dragon'
+    );
+  }
+  if (spec.isDailySiege) {
+    return true;
+  }
   if (!spec.campaignLevel) return true;
   const reqLv = UNITS[kind].campaignUnlockLevel ?? 1;
   return spec.campaignLevel >= reqLv;
 }
 
 export function getUnlockedRoyalAttacks(spec: SkirmishSpec): RoyalAttackSpec[] {
+  if (spec.isTutorial) {
+    return [ROYAL_ATTACKS.arrow_volley, ROYAL_ATTACKS.war_cry];
+  }
+  if (spec.isDailySiege) {
+    return Object.values(ROYAL_ATTACKS) as RoyalAttackSpec[];
+  }
   const lv = spec.campaignLevel ?? TOTAL_CAMPAIGN_LEVELS;
   return (Object.values(ROYAL_ATTACKS) as RoyalAttackSpec[]).filter((a) => lv >= a.unlockLevel);
+}
+
+export function getTutorialSpec(): SkirmishSpec {
+  return {
+    seed: hashString('pocket-empires:tutorial:v1:royal-training-ford'),
+    dateKey: '2026-01-01',
+    puzzleNumber: 0,
+    mapName: 'Royal Training Ford',
+    biome: 'sherwood',
+    playerCiv: 'franks',
+    enemyCiv: 'vikings',
+    aiPersona: 'viking_jarl',
+    aiLeaderName: 'Master Cedric',
+    modifier: 'standard',
+    parSec: 75,
+    startingGoldBonus: 120,
+    chokepointStyle: 'central_bridge',
+    difficulty: 'standard',
+    isTutorial: true,
+    battleLimitSec: 240,
+    tacticalHint: 'Follow the 5 quick glowing steps to train troops, build, test settings & smash the Keep!',
+    specialtyTitle: '45s Training Siege',
+    specialtySummary: 'Hands-on intro: train troops, build a camp, test speed/settings & command a Fire Dragon!',
+    specialtyRule: 'dragon_awakening',
+    unlockBadge: 'PROLOGUE: HANDS-ON TRAINING',
+    startingPlayerUnits: ['archer', 'dragon'],
+    startingEnemyUnits: [],
+  };
+}
+
+const DAILY_SPECIALTIES: ReadonlyArray<{
+  title: string;
+  summary: string;
+  rule: CampaignSpecialtyId;
+  vanguard: UnitKind[];
+}> = [
+  {
+    title: 'Dragonrider Decree',
+    summary: 'Today’s Daily Siege hatches a live Fire Dragon at 0:00 (-20G Dragon cost)!',
+    rule: 'dragon_awakening',
+    vanguard: ['dragon'],
+  },
+  {
+    title: 'Black-Powder Tempest',
+    summary: 'Hand Cannoneers & Ballistas gain +20% range & splash power!',
+    rule: 'black_powder',
+    vanguard: ['hand_cannoneer', 'ballista'],
+  },
+  {
+    title: 'Imperial Elephant Charge',
+    summary: 'Armored War Elephant vanguard (+20% Elephant & Cavalry HP)!',
+    rule: 'elephant_stampede',
+    vanguard: ['war_elephant'],
+  },
+  {
+    title: 'Royal Warchest Blitz',
+    summary: '1.5x faster Royal Warchest supply & all 4 Royal Attacks unlocked!',
+    rule: 'blitz_warchest',
+    vanguard: ['knight', 'ballista'],
+  },
+  {
+    title: 'Sky Volley Command',
+    summary: 'Arrow Rain & Sky Dragon Fury recharge 4s faster (+1.0 Archer range)!',
+    rule: 'sky_volley',
+    vanguard: ['archer', 'dragon'],
+  },
+];
+
+export function getTodayDailySiegeSpec(dateKey = todayDateKey()): SkirmishSpec {
+  const base = generateDailySpec(dateKey);
+  const pickIdx = Math.abs(hashString(`daily-specialty:${dateKey}`)) % DAILY_SPECIALTIES.length;
+  const sp = DAILY_SPECIALTIES[pickIdx];
+  return {
+    ...base,
+    isDailySiege: true,
+    parSec: 88,
+    battleLimitSec: 155,
+    specialtyTitle: sp.title,
+    specialtySummary: sp.summary,
+    specialtyRule: sp.rule,
+    unlockBadge: `GAME OF THE DAY · #${base.puzzleNumber}`,
+    startingPlayerUnits: sp.vanguard,
+    startingEnemyUnits: ['knight'],
+  };
 }
 function difficultyForCampaignLevel(level: number): DifficultyId {
   if (level >= 41) return 'imperial';
@@ -1223,6 +1328,7 @@ export interface CampaignLevelRecord {
   bestTimeSec: number | null;
   plays: number;
   wins: number;
+  grudgeActive?: boolean;
 }
 
 export interface CampaignProgress {
@@ -1233,6 +1339,10 @@ export interface CampaignProgress {
   matchesPlayed: number;
   wins: number;
   levels: Record<number, CampaignLevelRecord>;
+  tutorialCompleted?: boolean;
+  dailyStreak?: number;
+  lastDailyWinDate?: string | null;
+  dailyCrownsByDate?: Record<string, 0 | 1 | 2 | 3>;
 }
 
 export function createEmptyCampaignProgress(): CampaignProgress {
@@ -1244,6 +1354,10 @@ export function createEmptyCampaignProgress(): CampaignProgress {
     matchesPlayed: 0,
     wins: 0,
     levels: {},
+    tutorialCompleted: false,
+    dailyStreak: 0,
+    lastDailyWinDate: null,
+    dailyCrownsByDate: {},
   };
 }
 
@@ -1291,6 +1405,7 @@ export function sanitizeCampaignProgress(raw: unknown): CampaignProgress {
         bestTimeSec,
         plays,
         wins,
+        ...(rec.grudgeActive ? { grudgeActive: true } : {}),
       };
       totalCrowns += crowns;
       if (wins > 0 && lv > highestCleared) highestCleared = lv;
@@ -1308,6 +1423,15 @@ export function sanitizeCampaignProgress(raw: unknown): CampaignProgress {
       : unlockedLevel;
   const selectedLevel = Math.min(unlockedLevel, rawSelected);
 
+  const dailyCrownsByDate: Record<string, 0 | 1 | 2 | 3> = {};
+  if (obj.dailyCrownsByDate && typeof obj.dailyCrownsByDate === 'object') {
+    for (const [dk, cr] of Object.entries(obj.dailyCrownsByDate)) {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(dk) && (cr === 0 || cr === 1 || cr === 2 || cr === 3)) {
+        dailyCrownsByDate[dk] = cr;
+      }
+    }
+  }
+
   return {
     version: CAMPAIGN_SCHEMA_VERSION,
     unlockedLevel,
@@ -1324,6 +1448,16 @@ export function sanitizeCampaignProgress(raw: unknown): CampaignProgress {
         ? Math.floor(obj.wins)
         : Object.values(levels).reduce((s, r) => s + r.wins, 0),
     levels,
+    tutorialCompleted: Boolean(obj.tutorialCompleted),
+    dailyStreak:
+      typeof obj.dailyStreak === 'number' && Number.isFinite(obj.dailyStreak) && obj.dailyStreak >= 0
+        ? Math.floor(obj.dailyStreak)
+        : 0,
+    lastDailyWinDate:
+      typeof obj.lastDailyWinDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(obj.lastDailyWinDate)
+        ? obj.lastDailyWinDate
+        : null,
+    dailyCrownsByDate,
   };
 }
 
@@ -1332,6 +1466,7 @@ export interface CampaignMatchOutcome {
   isNewBestCrowns: boolean;
   isNewBestTime: boolean;
   newlyUnlockedLevel: number | null;
+  settledGrudge?: boolean;
 }
 
 export function recordCampaignResult(
@@ -1360,11 +1495,13 @@ export function recordCampaignResult(
   const isNewBestCrowns = victory && effectiveCrowns > existing.crowns;
   const isNewBestTime =
     victory && (existing.bestTimeSec === null || cleanTime < existing.bestTimeSec);
+  const settledGrudge = Boolean(victory && existing.grudgeActive);
+  const bonusScore = settledGrudge ? cleanScore + 500 : cleanScore;
 
   const nextRec: CampaignLevelRecord = {
     level,
     crowns: Math.max(existing.crowns, effectiveCrowns) as 0 | 1 | 2 | 3,
-    bestScore: Math.max(existing.bestScore, cleanScore),
+    bestScore: Math.max(existing.bestScore, bonusScore),
     bestTimeSec: victory
       ? existing.bestTimeSec === null
         ? cleanTime
@@ -1372,6 +1509,7 @@ export function recordCampaignResult(
       : existing.bestTimeSec,
     plays: existing.plays + 1,
     wins: existing.wins + (victory ? 1 : 0),
+    ...(!victory ? { grudgeActive: true } : {}),
   };
 
   const nextLevels = {
@@ -1390,7 +1528,7 @@ export function recordCampaignResult(
   const newlyUnlockedLevel =
     nextCandidateUnlock > safe.unlockedLevel ? nextCandidateUnlock : null;
 
-  return {
+    return {
     nextProgress: {
       version: CAMPAIGN_SCHEMA_VERSION,
       unlockedLevel: nextCandidateUnlock,
@@ -1399,9 +1537,108 @@ export function recordCampaignResult(
       matchesPlayed: safe.matchesPlayed + 1,
       wins: safe.wins + (victory ? 1 : 0),
       levels: nextLevels,
+      tutorialCompleted: safe.tutorialCompleted,
+      dailyStreak: safe.dailyStreak,
+      lastDailyWinDate: safe.lastDailyWinDate,
+      dailyCrownsByDate: safe.dailyCrownsByDate,
     },
     isNewBestCrowns,
     isNewBestTime,
     newlyUnlockedLevel,
+    settledGrudge,
+  };
+}
+
+export function getRivalEgoTaunt(
+  spec: SkirmishSpec,
+  victory: boolean,
+  crowns: 0 | 1 | 2 | 3,
+  timeSec: number,
+  settledGrudge = false,
+): string {
+  const leader = spec.aiLeaderName || 'Rival Warlord';
+  const fmt = (s: number) => {
+    const r = Math.max(0, Math.round(s));
+    return `${Math.floor(r / 60)}:${String(r % 60).padStart(2, '0')}`;
+  };
+
+  if (spec.isTutorial) {
+    return victory
+      ? 'Master Cedric salutes: "Sharp command! Now go put Jarl Haakon in his place on Level 1!"'
+      : 'Master Cedric nods: "Shake it off and rally your vanguard again!"';
+  }
+
+  if (!victory) {
+    if (spec.aiPersona === 'longbow_earl') {
+      return `${leader} chuckles across the river: "Pinned down before you even reached my walls! Stick to herding sheep—or dare to try again?"`;
+    }
+    if (spec.aiPersona === 'knight_baron') {
+      return `${leader} smirks from horseback: "You call THAT a siege?! My Knights trampled your Keep while you hesitated!"`;
+    }
+    if (spec.aiPersona === 'monk_abbot') {
+      return `${leader} laughs softly: "WOLOLO! Even your own soldiers abandoned that slow command!"`;
+    }
+    return `${leader} laughs over your fallen Keep: "Too slow! This river belongs to me—don’t come back unless you want another beating!"`;
+  }
+
+  if (settledGrudge) {
+    return `${leader} stares at their burning Keep in disbelief: "Impossible... you stormed back and shattered my entire defense in ${fmt(timeSec)}!"`;
+  }
+
+  if (crowns < 3) {
+    return `${leader} scoffs in retreat: "You needed ${fmt(timeSec)} to beat me?! Barely a win—bet your pride can’t 3-Crown me under ${fmt(spec.parSec)}!"`;
+  }
+
+  return `${leader} retreats in shock: "Three Crowns in ${fmt(timeSec)}?! Nobody crosses my river that fast!"`;
+}
+
+function previousUtcDateKey(dateKey: string): string {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, (m ?? 1) - 1, d ?? 1));
+  dt.setUTCDate(dt.getUTCDate() - 1);
+  const yy = dt.getUTCFullYear();
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getUTCDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
+}
+
+export function recordDailySiegeResult(
+  prev: CampaignProgress,
+  dateKey: string,
+  victory: boolean,
+  crownsEarned: 0 | 1 | 2 | 3,
+): { nextProgress: CampaignProgress; isNewBestCrowns: boolean } {
+  const safe = sanitizeCampaignProgress(prev);
+  const prevCrowns = safe.dailyCrownsByDate?.[dateKey] ?? 0;
+  const effectiveCrowns = victory ? (Math.max(1, crownsEarned) as 1 | 2 | 3) : 0;
+  const bestCrowns = Math.max(prevCrowns, effectiveCrowns) as 0 | 1 | 2 | 3;
+
+  let nextStreak = safe.dailyStreak ?? 0;
+  let nextLastWin = safe.lastDailyWinDate ?? null;
+  if (victory) {
+    if (nextLastWin === dateKey) {
+      nextStreak = Math.max(1, nextStreak);
+    } else if (nextLastWin === previousUtcDateKey(dateKey)) {
+      nextStreak = nextStreak + 1;
+      nextLastWin = dateKey;
+    } else {
+      nextStreak = 1;
+      nextLastWin = dateKey;
+    }
+  }
+
+  return {
+    nextProgress: {
+      ...safe,
+      matchesPlayed: safe.matchesPlayed + 1,
+      wins: safe.wins + (victory ? 1 : 0),
+      dailyStreak: nextStreak,
+      lastDailyWinDate: nextLastWin,
+      dailyCrownsByDate: {
+        ...(safe.dailyCrownsByDate ?? {}),
+        [dateKey]: bestCrowns,
+      },
+    },
+    isNewBestCrowns: victory && effectiveCrowns > prevCrowns,
   };
 }

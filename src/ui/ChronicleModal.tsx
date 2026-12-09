@@ -1,5 +1,5 @@
-import React from 'react';
-import { TOTAL_CAMPAIGN_LEVELS } from '../engine/campaign.js';
+import React, { useState } from 'react';
+import { TOTAL_CAMPAIGN_LEVELS, getRivalEgoTaunt } from '../engine/campaign.js';
 import { computeScoreSummary } from '../engine/sim.js';
 import { CIVS, type GameState } from '../types/rts.js';
 import { CivCrest, EmpireIcon, stripEmoji, type EmpireIconName } from './EmpireIcons.js';
@@ -9,8 +9,12 @@ export interface ChronicleModalProps {
   epigraph: string;
   isNewBestCrowns?: boolean;
   isNewBestTime?: boolean;
+  settledGrudge?: boolean;
   totalCampaignCrowns?: number;
+  dailyStreak?: number;
   onNextLevel?: () => void;
+  onTakeRevenge?: () => void;
+  onStartCampaignLevel1?: () => void;
   onReplay: () => void;
   onBackToLevels: () => void;
 }
@@ -218,17 +222,43 @@ export function ChronicleModal({
   epigraph,
   isNewBestCrowns = false,
   isNewBestTime = false,
+  settledGrudge = false,
   totalCampaignCrowns,
+  dailyStreak = 0,
   onNextLevel,
+  onTakeRevenge,
+  onStartCampaignLevel1,
   onReplay,
   onBackToLevels,
 }: ChronicleModalProps) {
+  const [copiedShare, setCopiedShare] = useState(false);
   const summary = computeScoreSummary(state);
   const victory = summary.victory;
+  const isTutorial = Boolean(state.spec.isTutorial);
+  const isDaily = Boolean(state.spec.isDailySiege);
   const level = state.spec.campaignLevel ?? state.spec.puzzleNumber ?? 1;
-  const hasNextLevel = victory && level < TOTAL_CAMPAIGN_LEVELS && Boolean(onNextLevel);
+  const hasNextLevel = !isTutorial && !isDaily && victory && level < TOTAL_CAMPAIGN_LEVELS && Boolean(onNextLevel);
   const pCiv = CIVS[state.spec.playerCiv];
   const eCiv = CIVS[state.spec.enemyCiv];
+
+  const handleCopyShareCard = () => {
+    const modeTitle = isTutorial
+      ? 'Training Prologue'
+      : isDaily
+        ? `Daily Siege #${state.spec.puzzleNumber} (${state.spec.dateKey})`
+        : `Campaign Lv.${level}/${TOTAL_CAMPAIGN_LEVELS} (${state.spec.mapName})`;
+    const shareText = [
+      `Pocket Empires — ${modeTitle}`,
+      `${victory ? `${summary.crowns}/3 Crowns` : 'Fallen Keep'} in ${formatMmSs(summary.timeSec)} · ${summary.score.toLocaleString()} pts`,
+      `Strategy: ${summary.strategyLabel}${dailyStreak > 0 ? ` · Daily Streak ${dailyStreak}` : ''}`,
+    ].join('\n');
+    try {
+      void navigator.clipboard?.writeText(shareText);
+    } catch {
+      // Clipboard optional in restricted sandboxes
+    }
+    setCopiedShare(true);
+  };
 
   return (
     <div className="pe-chronicle-backdrop" role="dialog" aria-modal="true" aria-label="Battle Result">
@@ -277,7 +307,11 @@ export function ChronicleModal({
               color: '#cbd5e1',
             }}
           >
-            LEVEL {level} / {TOTAL_CAMPAIGN_LEVELS} · {state.spec.mapName}
+            {isTutorial
+              ? `PROLOGUE · ${state.spec.mapName}`
+              : isDaily
+                ? `GAME OF THE DAY · DAILY SIEGE #${state.spec.puzzleNumber}`
+                : `LEVEL ${level} / ${TOTAL_CAMPAIGN_LEVELS} · ${state.spec.mapName}`}
           </div>
 
           <h2
@@ -290,10 +324,14 @@ export function ChronicleModal({
             }}
           >
             {victory
-              ? level === TOTAL_CAMPAIGN_LEVELS
-                ? 'CAMPAIGN CONQUERED!'
-                : 'VICTORY — KEEP RAZED!'
-              : 'DEFEAT — KEEP FALLEN'}
+              ? isTutorial
+                ? 'VICTORY — TRAINING COMPLETE!'
+                : settledGrudge
+                  ? 'VICTORY — SWEET REVENGE!'
+                  : level === TOTAL_CAMPAIGN_LEVELS && !isDaily
+                    ? 'CAMPAIGN CONQUERED!'
+                    : 'VICTORY — KEEP RAZED!'
+              : `DEFEAT — ${state.spec.aiLeaderName.toUpperCase()} GLOATS!`}
           </h2>
 
           <div
@@ -318,24 +356,44 @@ export function ChronicleModal({
           </div>
         </div>
 
-        {/* Short Battle Epigraph */}
-        {epigraph && (
-          <div
-            style={{
-              padding: '8px 11px',
-              borderRadius: '11px',
-              background: 'rgba(255, 255, 255, 0.04)',
-              border: '1px solid rgba(255, 255, 255, 0.1)',
-              fontSize: '11.5px',
-              fontStyle: 'italic',
-              lineHeight: 1.35,
-              color: '#e2e8f0',
-              textAlign: 'center',
-            }}
-          >
-            “{stripEmoji(epigraph)}”
-          </div>
-        )}
+        {/* Personal Rival Taunt / Ego Sting / Sweet Revenge Speech Box */}
+        <div
+          data-testid="chronicle-rival-taunt"
+          style={{
+            padding: '8px 11px',
+            borderRadius: '11px',
+            background: !victory
+              ? 'rgba(153, 27, 27, 0.28)'
+              : settledGrudge
+                ? 'rgba(16, 185, 129, 0.18)'
+                : summary.crowns < 3 && !isTutorial
+                  ? 'rgba(217, 119, 6, 0.18)'
+                  : 'rgba(255, 255, 255, 0.045)',
+            border: `1px solid ${
+              !victory
+                ? 'rgba(248, 113, 113, 0.58)'
+                : settledGrudge
+                  ? 'rgba(74, 222, 128, 0.55)'
+                  : summary.crowns < 3 && !isTutorial
+                    ? 'rgba(251, 191, 36, 0.48)'
+                    : 'rgba(255, 255, 255, 0.12)'
+            }`,
+            fontSize: '11.5px',
+            lineHeight: 1.34,
+            color: !victory ? '#fee2e2' : settledGrudge ? '#d1fae5' : '#fef3c7',
+            textAlign: 'center',
+          }}
+        >
+          {stripEmoji(
+            getRivalEgoTaunt(
+              state.spec,
+              victory,
+              summary.crowns,
+              summary.timeSec,
+              settledGrudge,
+            ) || epigraph,
+          )}
+        </div>
 
         {/* 2x2 Battle Stats */}
         <div className="pe-stat-grid pe-chronicle-tabular">
@@ -429,80 +487,175 @@ export function ChronicleModal({
           <MomentumSparkline state={state} />
         </div>
 
-        {/* Campaign Crown Badge Row */}
-        {(isNewBestCrowns || totalCampaignCrowns !== undefined || state.stats.wololoConversions > 0) && (
-          <div
-            className="pe-chronicle-tabular"
-            style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: '6px' }}
+        {/* Campaign Crown, Daily Streak & Comment Share Row */}
+        <div
+          className="pe-chronicle-tabular"
+          style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: '6px' }}
+        >
+          {settledGrudge && (
+            <span
+              data-testid="chronicle-revenge-settled-pill"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+                padding: '3px 9px',
+                borderRadius: '999px',
+                background: 'rgba(16, 185, 129, 0.25)',
+                border: '1px solid rgba(74, 222, 128, 0.65)',
+                fontSize: '10.5px',
+                fontWeight: 800,
+                color: '#bbf7d0',
+              }}
+            >
+              <EmpireIcon name="trophy" size={11} />
+              <span>Grudge Settled! +500 Revenge Bonus</span>
+            </span>
+          )}
+
+          {!victory && !isTutorial && (
+            <span
+              data-testid="chronicle-grudge-active-pill"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+                padding: '3px 9px',
+                borderRadius: '999px',
+                background: 'rgba(220, 38, 38, 0.32)',
+                border: '1px solid rgba(252, 165, 165, 0.65)',
+                fontSize: '10.5px',
+                fontWeight: 800,
+                color: '#fecaca',
+              }}
+            >
+              <EmpireIcon name="flame" size={11} />
+              <span>Grudge Active · +60 Fury Gold Next Match</span>
+            </span>
+          )}
+
+          {isNewBestCrowns && (
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+                padding: '3px 9px',
+                borderRadius: '999px',
+                background: 'rgba(245, 158, 11, 0.22)',
+                border: '1px solid rgba(253, 224, 71, 0.55)',
+                fontSize: '10.5px',
+                fontWeight: 800,
+                color: '#fef3c7',
+              }}
+            >
+              <EmpireIcon name="crown" size={11} />
+              <span>New Crown Record!</span>
+            </span>
+          )}
+
+          {totalCampaignCrowns !== undefined && (
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+                padding: '3px 9px',
+                borderRadius: '999px',
+                background: 'rgba(255, 255, 255, 0.06)',
+                border: '1px solid rgba(255, 255, 255, 0.15)',
+                fontSize: '10.5px',
+                fontWeight: 700,
+                color: '#e2e8f0',
+              }}
+            >
+              <EmpireIcon name="crown" size={11} />
+              <span>Crowns: {totalCampaignCrowns} / 150</span>
+            </span>
+          )}
+
+          {dailyStreak > 0 && (
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+                padding: '3px 9px',
+                borderRadius: '999px',
+                background: 'rgba(234, 88, 12, 0.24)',
+                border: '1px solid rgba(251, 146, 60, 0.55)',
+                fontSize: '10.5px',
+                fontWeight: 800,
+                color: '#fed7aa',
+              }}
+            >
+              <EmpireIcon name="flame" size={11} />
+              <span>Daily Streak: {dailyStreak}</span>
+            </span>
+          )}
+
+          <button
+            type="button"
+            data-testid="chronicle-copy-share-btn"
+            onClick={handleCopyShareCard}
+            style={{
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '4px',
+              padding: '3px 10px',
+              borderRadius: '999px',
+              background: copiedShare ? 'rgba(16, 185, 129, 0.28)' : 'rgba(59, 130, 246, 0.22)',
+              border: `1px solid ${
+                copiedShare ? 'rgba(74, 222, 128, 0.65)' : 'rgba(147, 197, 253, 0.5)'
+              }`,
+              fontSize: '10.5px',
+              fontWeight: 800,
+              color: copiedShare ? '#bbf7d0' : '#dbeafe',
+            }}
           >
-            {isNewBestCrowns && (
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                  padding: '3.5px 10px',
-                  borderRadius: '999px',
-                  background: 'rgba(245, 158, 11, 0.22)',
-                  border: '1px solid rgba(253, 224, 71, 0.55)',
-                  fontSize: '11px',
-                  fontWeight: 800,
-                  color: '#fef3c7',
-                }}
-              >
-                <EmpireIcon name="crown" size={12} />
-                <span>New Crown Record!</span>
-              </span>
-            )}
+            <EmpireIcon name={copiedShare ? 'check' : 'copy'} size={11} />
+            <span>{copiedShare ? 'Copied for Reddit Comments!' : 'Copy Result for Comments'}</span>
+          </button>
+        </div>
 
-            {totalCampaignCrowns !== undefined && (
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                  padding: '3.5px 10px',
-                  borderRadius: '999px',
-                  background: 'rgba(255, 255, 255, 0.06)',
-                  border: '1px solid rgba(255, 255, 255, 0.15)',
-                  fontSize: '11px',
-                  fontWeight: 700,
-                  color: '#e2e8f0',
-                }}
+        {/* Clean Arcade CTAs: Next Level / Start Level 1 / Retry / All 50 Levels */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginTop: '1px' }}>
+          {isTutorial && onStartCampaignLevel1 ? (
+            <>
+              <button
+                type="button"
+                data-testid="chronicle-next-level-btn"
+                className="pe-primary-next-btn pe-chronicle-tabular"
+                onClick={onStartCampaignLevel1}
               >
-                <EmpireIcon name="crown" size={12} />
-                <span>Campaign Crowns: {totalCampaignCrowns} / 150</span>
-              </span>
-            )}
+                <EmpireIcon name="swords" size={16} />
+                <span>START CAMPAIGN — LEVEL 1</span>
+              </button>
 
-            {state.stats.wololoConversions > 0 && (
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                  padding: '3.5px 10px',
-                  borderRadius: '999px',
-                  background: 'rgba(250, 204, 21, 0.14)',
-                  border: '1px solid rgba(253, 224, 71, 0.45)',
-                  fontSize: '11px',
-                  fontWeight: 800,
-                  color: '#fef08a',
-                }}
-              >
-                <EmpireIcon name="wololo" size={12} />
-                <span>
-                  {state.stats.wololoConversions} Wololo
-                  {state.stats.wololoConversions === 1 ? '' : 's'}!
-                </span>
-              </span>
-            )}
-          </div>
-        )}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '7px' }}>
+                <button
+                  type="button"
+                  data-testid="chronicle-replay-btn"
+                  className="pe-secondary-btn"
+                  onClick={onReplay}
+                >
+                  <EmpireIcon name="star" size={13} />
+                  <span>Replay Tutorial</span>
+                </button>
 
-        {/* Clean Arcade CTAs: Next Level / Retry / All 50 Levels */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '7px', marginTop: '2px' }}>
-          {hasNextLevel ? (
+                <button
+                  type="button"
+                  data-testid="chronicle-levels-btn"
+                  className="pe-secondary-btn"
+                  onClick={onBackToLevels}
+                >
+                  <EmpireIcon name="camp" size={13} />
+                  <span>All 50 Levels</span>
+                </button>
+              </div>
+            </>
+          ) : hasNextLevel ? (
             <>
               <button
                 type="button"
@@ -522,7 +675,9 @@ export function ChronicleModal({
                   onClick={onReplay}
                 >
                   <EmpireIcon name="swords" size={13} />
-                  <span>Replay Lv.{level}</span>
+                  <span>
+                    {summary.crowns < 3 ? `3-Crown Lv.${level}!` : `Replay Lv.${level}`}
+                  </span>
                 </button>
 
                 <button
@@ -542,10 +697,24 @@ export function ChronicleModal({
                 type="button"
                 data-testid="chronicle-retry-btn"
                 className="pe-primary-next-btn pe-chronicle-tabular"
-                onClick={onReplay}
+                style={
+                  !victory && !isTutorial
+                    ? {
+                        background:
+                          'linear-gradient(180deg, #ef4444 0%, #dc2626 54%, #991b1b 100%)',
+                      }
+                    : undefined
+                }
+                onClick={!victory && onTakeRevenge ? onTakeRevenge : onReplay}
               >
-                <EmpireIcon name="swords" size={16} />
-                <span>{victory ? `REPLAY LEVEL ${level}` : `RETRY LEVEL ${level}`}</span>
+                <EmpireIcon name={!victory ? 'flame' : 'swords'} size={16} />
+                <span>
+                  {victory
+                    ? isDaily
+                      ? 'REPLAY DAILY SIEGE'
+                      : `REPLAY LEVEL ${level}`
+                    : `TAKE REVENGE NOW! (+60G FURY)`}
+                </span>
               </button>
 
               <button

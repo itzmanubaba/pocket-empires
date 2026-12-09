@@ -315,6 +315,15 @@ function Splash() {
   const biome = BIOMES[spec.biome];
   const mins = Math.floor(spec.parSec / 60);
   const secs = String(spec.parSec % 60).padStart(2, '0');
+  const todayLabel = useMemo(
+    () =>
+      new Intl.DateTimeFormat('en-US', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+      }).format(new Date()),
+    [],
+  );
 
   return (
     <div className="pe-splash">
@@ -612,7 +621,9 @@ function Splash() {
         {/* Royal Crest Title */}
         <div className="pe-title-block">
           <h1 className="pe-title">POCKET EMPIRES</h1>
-          <div className="pe-subtitle">50-Level River-Crossing RTS Siege</div>
+          <div className="pe-subtitle">
+            2-Min Castle & Dragon Siege · {todayLabel}
+          </div>
         </div>
 
         {/* Mini Isometric Diorama Crest SVG */}
@@ -654,9 +665,11 @@ function Splash() {
           <span>BATTLE — PLAY LEVEL {spec.campaignLevel ?? 1}</span>
         </button>
 
-        {/* Fast Gameplay Loop Tagline */}
+        {/* Fast Gameplay Loop Tagline + Attribution */}
         <p className="pe-pulse pe-pulse-live">
-          Build Army Fast · Charge Across the River · Smash 50 CPU Rival Keeps
+          {!progress.tutorialCompleted
+            ? '45s Guided Onboarding · Daily Siege & 50 Levels · by u/Equivalent-Bar-6822'
+            : 'Build Fast · Hatch Fire Dragons · 50 Levels + Daily Siege · by u/Equivalent-Bar-6822'}
         </p>
       </div>
     </div>
